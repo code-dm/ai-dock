@@ -71,5 +71,14 @@ jobs:
         working-directory: apps/desktop
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - run: pnpm tauri build --no-bundle
+      - name: tauri build
+        shell: bash
         working-directory: apps/desktop
+        # 失败时把输出末尾写进错误注解：注解无需登录即可通过 API 查看，便于排查
+        run: |
+          set -o pipefail
+          if ! pnpm tauri build --no-bundle 2>&1 | tee tauri-build.log; then
+            msg=$(tail -n 60 tauri-build.log | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=tauri build 失败::${msg}"
+            exit 1
+          fi
