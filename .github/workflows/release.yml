@@ -1,0 +1,215 @@
+name: Release
+
+# 推送 v<版本> 标签触发，例如 git tag v0.1.0 && git push origin v0.1.0
+# 需要的 Secrets / Variables 见 docs/release.md。
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: 检查版本号一致
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          conf=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          pkg=$(jq -r .version apps/desktop/package.json)
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "tag=$tag tauri.conf=$conf package.json=$pkg Cargo.toml=$cargo"
+          [ "$tag" = "$conf" ] && [ "$tag" = "$pkg" ] && [ "$tag" = "$cargo" ] || { echo "::error::版本号不一致"; exit 1; }
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+      - name: 检查必需的配置
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          [ -n "$TAURI_UPDATER_PUBKEY" ] || { echo "::error::缺少 Variable TAURI_UPDATER_PUBKEY（见 docs/release.md）"; exit 1; }
+          [ "$HAS_UPDATER_KEY" = "true" ] || { echo "::error::缺少 Secret TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
+
+  macos:
+    needs: prepare
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - run: cargo xtask sidecar --target universal-apple-darwin
+      - name: 构建、签名、公证
+        working-directory: apps/desktop
+        env:
+          # 未配置 Apple 证书时会构建未签名的包（只能用于内部测试）
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          pnpm tauri build --target universal-apple-darwin \
+            --config src-tauri/tauri.release.conf.json \
+            --config "$(jq -nc --arg k "$UPDATER_PUBKEY" '{plugins:{updater:{pubkey:$k}}}')"
+      - name: 检查产物并整理
+        run: |
+          b=target/universal-apple-darwin/release/bundle
+          app="$b/macos/AIDock.app"
+          test -x "$app/Contents/MacOS/AIDock"
+          test -x "$app/Contents/MacOS/aidock" || { echo "::error::应用中缺少 aidock 命令"; exit 1; }
+          lipo -archs "$app/Contents/MacOS/aidock"
+          "$app/Contents/MacOS/aidock" --version
+          if [ -n "${{ vars.APPLE_TEAM_ID }}" ]; then
+            codesign --verify --deep --strict "$app"
+            codesign -dv "$app" 2>&1 | grep -q "TeamIdentifier=${{ vars.APPLE_TEAM_ID }}"
+          fi
+          out="dist/v$VERSION"; mkdir -p "$out"
+          cp "$b/dmg/AIDock_${VERSION}_universal.dmg" "$out/"
+          cp "$b/macos/AIDock.app.tar.gz" "$out/AIDock_${VERSION}_universal.app.tar.gz"
+          cp "$b/macos/AIDock.app.tar.gz.sig" "$out/AIDock_${VERSION}_universal.app.tar.gz.sig"
+          ls -l "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - run: cargo xtask sidecar --target x86_64-pc-windows-msvc
+      - name: 构建并签名
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          # 云端 HSM 签名命令，%1 为待签名文件；未配置时构建未签名的包（只能用于内部测试）
+          WINDOWS_SIGN_COMMAND: ${{ vars.WINDOWS_SIGN_COMMAND }}
+        run: |
+          $extra = @{ plugins = @{ updater = @{ pubkey = $env:UPDATER_PUBKEY } } }
+          if ($env:WINDOWS_SIGN_COMMAND) { $extra.bundle = @{ windows = @{ signCommand = $env:WINDOWS_SIGN_COMMAND } } }
+          $json = $extra | ConvertTo-Json -Depth 10 -Compress
+          pnpm tauri build --config src-tauri/tauri.release.conf.json --config $json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 安装包冒烟测试（静默安装 → 检查 → 卸载）
+        shell: pwsh
+        run: |
+          $setup = "target/release/bundle/nsis/AIDock_${env:VERSION}_x64-setup.exe"
+          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "安装失败：$($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'AIDock'
+          if (-not (Test-Path "$dir\AIDock.exe")) { throw '缺少 AIDock.exe' }
+          if (-not (Test-Path "$dir\aidock.exe")) { throw '缺少 aidock.exe（sidecar）' }
+          & "$dir\aidock.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'aidock --version 失败' }
+          $p = Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "卸载失败：$($p.ExitCode)" }
+      - name: 整理产物
+        shell: pwsh
+        run: |
+          $n = "AIDock_${env:VERSION}_x64-setup.exe"
+          $out = "dist/v$env:VERSION"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item "target/release/bundle/nsis/$n" $out
+          Copy-Item "target/release/bundle/nsis/$n.sig" $out
+          Get-ChildItem $out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/
+
+  publish:
+    needs: [prepare, macos, windows]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BASE_URL: ${{ vars.DOWNLOAD_BASE_URL || 'https://dl.aidock.cn/aidock' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist/release
+          merge-multiple: true
+      - name: 生成 LATEST、latest.json、.sha256
+        run: cargo xtask release-manifest --dir dist/release --version "$VERSION" --base-url "$BASE_URL"
+      - name: 生成发布用的安装脚本
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          AUTHENTICODE_SUBJECT: ${{ vars.WINDOWS_CERT_SUBJECT }}
+        run: |
+          mkdir -p dist/scripts
+          if [ -n "$APPLE_TEAM_ID" ]; then
+            sed "s/__AIDOCK_TEAM_ID__/$APPLE_TEAM_ID/" scripts/install.sh > dist/scripts/install.sh
+          else
+            echo "::warning::未配置 APPLE_TEAM_ID：install.sh 将拒绝安装（除非设置 AIDOCK_ALLOW_UNSIGNED=1）"
+            cp scripts/install.sh dist/scripts/install.sh
+          fi
+          if [ -n "$AUTHENTICODE_SUBJECT" ]; then
+            # Subject 中可能含有 /、& 等字符，用 python 做字面替换
+            python3 -c 'import os,sys; s=open("scripts/install.ps1",encoding="utf-8").read(); open("dist/scripts/install.ps1","w",encoding="utf-8",newline="").write(s.replace("__AIDOCK_AUTHENTICODE_SUBJECT__", os.environ["AUTHENTICODE_SUBJECT"].replace("'"'"'","'"'"''"'"'")))'
+          else
+            echo "::warning::未配置 WINDOWS_CERT_SUBJECT：install.ps1 将拒绝安装（除非设置 AIDOCK_ALLOW_UNSIGNED=1）"
+            cp scripts/install.ps1 dist/scripts/install.ps1
+          fi
+          (cd dist/scripts && sha256sum install.sh install.ps1 | tee SHA256SUMS)
+          find dist -type f | sort
+      - name: 创建 GitHub Release（草稿）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "AIDock $VERSION" --notes "AIDock $VERSION" \
+            dist/release/v$VERSION/* dist/release/latest.json dist/release/LATEST \
+            dist/scripts/install.sh dist/scripts/install.ps1 dist/scripts/SHA256SUMS
+      - name: 上传到国内 CDN
+        if: vars.CDN_PROVIDER != ''
+        run: |
+          # TODO(M1)：选定阿里云 OSS 或腾讯云 COS 后实现上传：
+          #   dist/release/*     → <bucket>/aidock/
+          #   dist/scripts/*     → get.aidock.cn 根目录（Content-Type: text/plain; charset=utf-8）
+          # latest.json 与 LATEST 应最后上传，避免用户拿到新版本号时安装包还没传完。
+          echo "::error::CDN 上传尚未实现（CDN_PROVIDER=${{ vars.CDN_PROVIDER }}）"
+          exit 1

@@ -1,5 +1,7 @@
 use aidock_core::env::Environment;
+use aidock_core::paths;
 use serde::Serialize;
+use tauri::AppHandle;
 
 /// 前端 `src/api.ts` 中 `EnvironmentInfo` 的来源。
 #[derive(Serialize)]
@@ -24,9 +26,100 @@ fn environment() -> EnvironmentInfo {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CliStatus {
+    /// `~/.aidock/bin` 中已有 aidock 入口。
+    installed: bool,
+    /// 应用内置了 aidock 命令（开发模式下通常没有）。
+    bundled: bool,
+}
+
+#[tauri::command]
+fn cli_status() -> CliStatus {
+    CliStatus {
+        installed: paths::cli_installed(),
+        bundled: paths::bundled_cli().is_ok_and(|p| p.exists()),
+    }
+}
+
+/// 安装命令行工具，返回入口文件路径。
+#[tauri::command]
+fn install_cli() -> Result<String, String> {
+    let bundled = paths::bundled_cli().map_err(|e| e.to_string())?;
+    paths::install_cli(&bundled)
+        .map(|p| p.display().to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    version: String,
+    notes: Option<String>,
+}
+
+/// 只有发布版的配置（tauri.release.conf.json）里才启用自动更新。
+fn updater_enabled(app: &AppHandle) -> bool {
+    app.config().plugins.0.contains_key("updater")
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    if !updater_enabled(&app) {
+        return Ok(None);
+    }
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(update.map(|u| UpdateInfo {
+        version: u.version,
+        notes: u.body,
+    }))
+}
+
+/// 下载并安装更新，成功后重启应用。
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    if !updater_enabled(&app) {
+        return Err("当前版本未启用自动更新".into());
+    }
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("已经是最新版本")?;
+    // 更新包的签名由插件用 tauri.conf 中的公钥校验
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart()
+}
+
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![environment])
+        .setup(|app| {
+            if updater_enabled(app.handle()) {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            environment,
+            cli_status,
+            install_cli,
+            check_update,
+            install_update
+        ])
         .run(tauri::generate_context!())
         .expect("启动 AIDock 失败");
 }

@@ -2,7 +2,11 @@
 
 AIDock 是一个帮助非专业用户安装 AI 工具的桌面助手，支持 WorkBuddy、Trae、ChatGPT、Claude Code 等工具，适用于 macOS 和 Windows。
 
-> 当前阶段为 **M0 骨架**：已完成环境探测、清单格式与校验、清单签名与验签，以及桌面应用的空壳。真正的下载与安装功能从 M2 开始实现。
+> 当前进度：
+> - **M0 骨架**：环境探测、清单格式与校验、清单签名与验签。
+> - **M1 安装 AIDock 本身**：一行命令安装脚本、发布流程、内置 `aidock` 命令、自动更新。
+>
+> 安装 AI 工具的功能从 M2 开始实现。
 
 ## 目录结构
 
@@ -11,8 +15,10 @@ crates/
   aidock-types/   客户端、命令行、服务端共用的数据类型（Recipe、Catalog）
   aidock-core/    安装引擎：环境探测、清单校验、签名验签（下载与执行器在 M2 实现）
   aidock-cli/     `aidock` 命令行
-  xtask/          开发与发布工具：生成 Schema、校验清单、生成密钥、签名清单
+  xtask/          开发与发布工具：生成 Schema、校验清单、密钥、签名清单、sidecar、发布清单
 apps/desktop/     Tauri 2 + React 桌面应用（只在 macOS / Windows 上构建）
+scripts/          一行命令安装脚本 install.sh（macOS）和 install.ps1（Windows），以及测试
+docs/release.md   发布流程，以及需要配置的证书和密钥
 recipes/          工具清单 YAML，是清单内容的唯一来源
 schemas/          由 aidock-types 生成的 JSON Schema（不要手改）
 keys/             清单签名公钥（私钥绝不进仓库）
@@ -35,6 +41,29 @@ cargo run -p aidock-cli -- check recipes/chatgpt.yaml
 
 cd apps/desktop && pnpm install && pnpm tauri dev    # 仅限 macOS / Windows
 ```
+
+## 安装 AIDock
+
+```bash
+curl -fsSL https://get.aidock.cn/install.sh | sh        # macOS
+```
+```powershell
+irm https://get.aidock.cn/install.ps1 | iex              # Windows
+```
+
+- 两个脚本的约定和 `crates/aidock-core/src/paths.rs` 保持一致：
+  - 命令放在 `~/.aidock/bin`；
+  - macOS 在 shell 配置文件里写入带标记的一段内容；
+  - Windows 的 PATH 里写入 `%USERPROFILE%\.aidock\bin`，`aidock.cmd` 只含 ASCII 字符。
+- 修改其中任何一处，另外两处要同步改。
+- 正式发布时，CI 会把脚本里的签名校验信息填上，详见 `docs/release.md`。
+
+## 桌面应用的两套配置
+
+- `tauri.conf.json`：开发用。不内置 `aidock` 命令，也不启用自动更新。
+- `tauri.release.conf.json`：发布时合并进来，用于内置 `aidock` 命令和启用自动更新。CI 会注入更新公钥。
+
+如果要在本地测试内置命令，先运行 `cargo xtask sidecar`。
 
 ## 清单（Recipe）
 

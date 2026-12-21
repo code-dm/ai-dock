@@ -4,6 +4,10 @@
 //! * `recipes`：校验 `recipes/*.yaml` 并检查 id 与文件名一致
 //! * `keygen --id <key_id>`：生成一对 ed25519 密钥（私钥写入 `.secrets/`，公钥写入 `keys/`）
 //! * `catalog --version <n>`：组装并签名清单集合，私钥从环境变量 `AIDOCK_CATALOG_KEY` 读取
+//! * `sidecar [--target <triple>]`：构建内置到桌面应用里的 `aidock` 命令
+//! * `release-manifest`：为发布目录生成 `.sha256`、`LATEST`、`latest.json`
+
+mod release;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,6 +61,26 @@ enum Command {
         #[arg(long, default_value = "dist/catalog.json")]
         out: PathBuf,
     },
+    /// 构建内置到桌面应用的 aidock 命令（Tauri externalBin）
+    Sidecar {
+        /// 目标平台，例如 universal-apple-darwin、x86_64-pc-windows-msvc；默认本机
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// 生成发布目录中的 .sha256、LATEST、latest.json
+    ReleaseManifest {
+        /// 发布目录（其中应有 v<版本>/ 子目录）
+        #[arg(long, default_value = "dist/release")]
+        dir: PathBuf,
+        #[arg(long)]
+        version: String,
+        /// 发布目录对应的下载地址，例如 https://dl.aidock.cn/aidock
+        #[arg(long)]
+        base_url: String,
+        /// 更新说明
+        #[arg(long)]
+        notes: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -75,6 +99,13 @@ fn main() -> Result<()> {
             ttl_days,
             out,
         } => build_catalog(version, &key_id, ttl_days, &out),
+        Command::Sidecar { target } => release::sidecar(target),
+        Command::ReleaseManifest {
+            dir,
+            version,
+            base_url,
+            notes,
+        } => release::manifest(&dir, &version, &base_url, notes.as_deref()),
     }
 }
 

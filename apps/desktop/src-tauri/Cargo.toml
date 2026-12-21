@@ -18,3 +18,4 @@ tauri-build = "2.6.3"
 aidock-core.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
 tauri = "2.11.6"
+tauri-plugin-updater = "2.12.0"

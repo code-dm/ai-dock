@@ -6,3 +6,7 @@ apps/desktop/src-tauri/gen
 *.key
 .secrets/
 .DS_Store
+
+# 由 cargo xtask sidecar 生成
+apps/desktop/src-tauri/binaries/
+/dist

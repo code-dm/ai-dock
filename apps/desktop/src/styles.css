@@ -60,3 +60,46 @@ dd {
   color: #59636e;
   font-size: 14px;
 }
+
+.card + .card {
+  margin-top: 16px;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.banner + .card,
+.card + .banner {
+  margin-top: 16px;
+}
+
+.notes {
+  margin: 4px 0 0;
+  color: #59636e;
+  font-size: 14px;
+}
+
+.ok {
+  color: #1a7f37;
+  margin: 8px 0 0;
+}
+
+button {
+  flex-shrink: 0;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 16px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+button:disabled {
+  background: #94a3b8;
+  cursor: default;
+}
