@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../schemas/recipe.schema.json
+id: claude-code
+name: Claude Code
+description: Anthropic 推出的命令行编程助手，在终端里帮你写代码
+category: coding
+homepage: https://www.anthropic.com/claude-code
+notes: 需当地网络与服务可用
+platforms:
+  macos:
+    source: { type: npm, package: "@anthropic-ai/claude-code" }
+    method: { type: npm }
+    depends: [node]
+    detect: { command: claude --version }
+  windows:
+    source: { type: npm, package: "@anthropic-ai/claude-code" }
+    method: { type: npm }
+    # Windows 上的 Claude Code 依赖 Git for Windows（Git Bash）
+    depends: [node, git]
+    detect: { command: claude --version }

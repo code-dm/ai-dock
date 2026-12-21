@@ -1,0 +1,519 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Recipe",
+  "description": "一个 AI 工具的安装清单。",
+  "type": "object",
+  "properties": {
+    "category": {
+      "$ref": "#/$defs/Category"
+    },
+    "description": {
+      "description": "一句话介绍，面向普通用户。",
+      "type": "string"
+    },
+    "homepage": {
+      "description": "官网地址。",
+      "type": "string"
+    },
+    "id": {
+      "description": "唯一标识，小写字母、数字和连字符，例如 `claude-code`。",
+      "type": "string"
+    },
+    "name": {
+      "description": "展示名称。",
+      "type": "string"
+    },
+    "notes": {
+      "description": "展示在卡片上的提示，例如\"需当地网络与服务可用\"。",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "platforms": {
+      "$ref": "#/$defs/Platforms"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "description",
+    "category",
+    "homepage",
+    "platforms"
+  ],
+  "$defs": {
+    "Authenticode": {
+      "type": "object",
+      "properties": {
+        "issuer_contains": {
+          "description": "证书 Issuer 必须包含的文本（可选）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject_contains": {
+          "description": "证书 Subject 必须包含的文本，例如 `CN=OpenAI`。",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subject_contains"
+      ]
+    },
+    "Category": {
+      "oneOf": [
+        {
+          "description": "对话助手（ChatGPT、豆包、Kimi…）。",
+          "type": "string",
+          "const": "chat"
+        },
+        {
+          "description": "办公助手（WorkBuddy…）。",
+          "type": "string",
+          "const": "office"
+        },
+        {
+          "description": "编程工具（Trae、Claude Code、Codex…）。",
+          "type": "string",
+          "const": "coding"
+        }
+      ]
+    },
+    "Dependency": {
+      "oneOf": [
+        {
+          "description": "AIDock 管理的私有 Node.js 运行时（不会改动系统里已有的 Node）。",
+          "type": "string",
+          "const": "node"
+        },
+        {
+          "description": "Git（Windows 上为 Git for Windows）。",
+          "type": "string",
+          "const": "git"
+        }
+      ]
+    },
+    "Detect": {
+      "description": "判断是否已安装。至少填写一项；填写多项时任一命中即视为已安装。",
+      "type": "object",
+      "properties": {
+        "appx_name": {
+          "description": "Windows：`Get-AppxPackage` 的包名。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bundle_id": {
+          "description": "macOS：应用的 bundle id。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "description": "命令行工具：在 AIDock 的 bin 目录中能运行的命令，例如 `claude --version`。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "应用或可执行文件路径，支持 `~` 和 `%LOCALAPPDATA%` 等变量。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registry_display_name": {
+          "description": "Windows：注册表 Uninstall 键中的 DisplayName（前缀匹配）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Method": {
+      "description": "安装方式。",
+      "oneOf": [
+        {
+          "description": "macOS：挂载 dmg 并拷贝其中的 `.app`。",
+          "type": "object",
+          "properties": {
+            "app": {
+              "description": "dmg 内的应用名，例如 `ChatGPT.app`。",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "dmg"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "app"
+          ]
+        },
+        {
+          "description": "macOS：解压 zip 并拷贝其中的 `.app`。",
+          "type": "object",
+          "properties": {
+            "app": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "zip"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "app"
+          ]
+        },
+        {
+          "description": "macOS：`installer -pkg`（需要提权）。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "pkg"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Windows：运行 exe 安装程序。",
+          "type": "object",
+          "properties": {
+            "silent_args": {
+              "description": "静默安装参数，例如 `[\"/S\"]`。",
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "exe"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Windows：`msiexec /i`。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "msi"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Windows：`Add-AppxPackage`，按当前用户安装。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "msix"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "`npm install -g`（配合 [`Source::Npm`]）。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "npm"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "运行官方脚本（配合 [`Source::Script`]）。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "script"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "创建网页快捷方式（配合 [`Source::Web`]）。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "shortcut"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "MsixIdentity": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "`AppxManifest.xml` 中 `Identity/@Name`。",
+          "type": "string"
+        },
+        "publisher": {
+          "description": "`AppxManifest.xml` 中 `Identity/@Publisher`（可选）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "PlatformRecipe": {
+      "description": "某个工具在某个平台上的安装方式。",
+      "type": "object",
+      "properties": {
+        "depends": {
+          "description": "该平台上依赖的运行时或工具（目前支持 `node`、`git`），由 AIDock 先行安装。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          }
+        },
+        "detect": {
+          "$ref": "#/$defs/Detect"
+        },
+        "method": {
+          "$ref": "#/$defs/Method"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "verify": {
+          "$ref": "#/$defs/Verify",
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "method",
+        "detect"
+      ]
+    },
+    "Platforms": {
+      "type": "object",
+      "properties": {
+        "macos": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlatformRecipe"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "windows": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlatformRecipe"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Source": {
+      "description": "下载来源。URL 中的 `{arch}` 会被替换为 `x64` 或 `arm64`。",
+      "oneOf": [
+        {
+          "description": "厂商官方下载链接（固定版本链接或 latest 链接）。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "direct"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "url"
+          ]
+        },
+        {
+          "description": "微软商店：通过 displaycatalog + SFS 接口获取官方 MSIX；\n若提供 `fallback_direct`，会与厂商 CDN 比较版本取较新者。",
+          "type": "object",
+          "properties": {
+            "fallback_direct": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "product_id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "ms-store"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "product_id"
+          ]
+        },
+        {
+          "description": "npm 包，安装到 AIDock 私有的全局目录。",
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "npm"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "package"
+          ]
+        },
+        {
+          "description": "厂商官方安装脚本。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "script"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "url"
+          ]
+        },
+        {
+          "description": "只有网页版，创建桌面快捷方式。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "web"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "url"
+          ]
+        }
+      ]
+    },
+    "Verify": {
+      "description": "下载内容的可信校验。厂商签名是主要依据；\n`sha256` 只在链接带固定版本号时填写。",
+      "type": "object",
+      "properties": {
+        "apple_team_id": {
+          "description": "macOS：期望的 Apple Developer Team ID。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authenticode": {
+          "description": "Windows：期望的 Authenticode 签名信息。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Authenticode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "msix_identity": {
+          "description": "Windows MSIX：期望的包身份。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MsixIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "description": "固定版本链接对应的 SHA-256（小写十六进制）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

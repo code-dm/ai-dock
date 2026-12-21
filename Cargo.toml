@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/aidock-types",
+    "crates/aidock-core",
+    "crates/aidock-cli",
+    "crates/xtask",
+    "apps/desktop/src-tauri",
+]
+# 桌面应用只在 macOS / Windows 上构建（Linux 缺 WebKitGTK 依赖），
+# 所以默认的 cargo build/test 只覆盖与平台无关的 crate。
+default-members = [
+    "crates/aidock-types",
+    "crates/aidock-core",
+    "crates/aidock-cli",
+    "crates/xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+rust-version = "1.85"
+
+[workspace.dependencies]
+aidock-types = { path = "crates/aidock-types" }
+aidock-core = { path = "crates/aidock-core" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

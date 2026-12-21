@@ -1,0 +1,20 @@
+[package]
+name = "aidock-desktop"
+description = "AIDock 桌面应用"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+# 逻辑放在 lib，main.rs 只负责启动；只做桌面端，不需要移动端的 staticlib/cdylib。
+name = "aidock_desktop_lib"
+
+[build-dependencies]
+tauri-build = "2.6.3"
+
+[dependencies]
+aidock-core.workspace = true
+serde = { version = "1.0.230", features = ["derive"] }
+tauri = "2.11.6"

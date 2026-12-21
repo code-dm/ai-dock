@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../schemas/recipe.schema.json
+# TODO(M5)：核实 Codex CLI 在 Windows 原生环境下的可用性。
+id: codex
+name: Codex CLI
+description: OpenAI 推出的命令行编程助手
+category: coding
+homepage: https://github.com/openai/codex
+notes: 需当地网络与服务可用
+platforms:
+  macos:
+    source: { type: npm, package: "@openai/codex" }
+    method: { type: npm }
+    depends: [node]
+    detect: { command: codex --version }
+  windows:
+    source: { type: npm, package: "@openai/codex" }
+    method: { type: npm }
+    depends: [node]
+    detect: { command: codex --version }

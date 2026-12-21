@@ -1,0 +1,12 @@
+[package]
+name = "aidock-types"
+description = "客户端、命令行、服务端共用的数据类型"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
