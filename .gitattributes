@@ -1,0 +1,2 @@
+# 清单会编进程序；固定用 LF，保证各平台内容一致（Windows 检出时默认会转成 CRLF）
+recipes/*.yaml text eol=lf
