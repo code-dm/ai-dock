@@ -18,6 +18,11 @@ apps/desktop/tauri-build.log
 
 # 部署服务器上的密码、证书和清单
 /deploy/.env
+/deploy/shared/.env
+/deploy/shared/catalog/
+/deploy/shared/site/
+/deploy/shared/get/
+/deploy/shared/dl/
 /deploy/certs/*
 /deploy/catalog/*
 !/deploy/*/.gitkeep

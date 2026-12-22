@@ -135,6 +135,34 @@ docker compose logs --tail 20 server      # 看到"已启动"就可以了
 - 在 CDN 控制台查到回源 IP 段，填到 `deploy/nginx/real-ip.conf`，然后运行 `docker compose restart nginx`。
   不填的话，所有用户会被当成同一个 IP 限流，安装统计会大量丢失。
 
+## 与其他网站共用服务器
+
+服务器的 80、443 端口已经被别的网站的 Caddy 占用时，用 `deploy/shared/` 里的配置：由那个 Caddy 签发证书并转发，
+AIDock 不开放任何端口。镜像在 GitHub 上构建，服务器上不需要源码，也不用编译，1 核 1 GB 的空闲资源就够。
+
+现在的部署在 `/opt/aidock`，域名是 `d.d-shu.cc`，前面是 berth 的 Caddy
+（`/home/dongshu/berth/deploy/Caddyfile` 末尾的 AIDock 一段，内容与 `deploy/shared/Caddyfile.snippet` 相同）。
+
+- **berth 发布时如果覆盖了 Caddyfile，要保留这一段**，否则 AIDock 的全部域名都会失效。
+- 要删掉 berth 的 Docker 网络（例如 `docker compose down`）时，先停掉 AIDock；berth 启动后再启动 AIDock。
+
+更新后台：
+
+```bash
+# 在开发电脑上
+gh workflow run server-image.yml                       # 等它完成
+gh run download <run id> -n aidock-images
+scp aidock-images.tar.gz root@<服务器>:/opt/aidock/
+# 在服务器的 /opt/aidock 里（先备份数据库，见“备份”）
+docker load -i aidock-images.tar.gz
+nano .env                                              # IMAGE_TAG 改为新的提交号（前 7 位）
+docker compose up -d
+```
+
+目录：`site/` 官网，`get/` 安装脚本，`dl/aidock/` 安装包和 `latest.json`，`catalog/` 签好名的工具清单。
+修改 Caddyfile 后，先 `caddy validate` 再 `caddy reload`。编辑时要直接写入原文件，不能用新文件替换它，
+否则容器里看到的还是旧内容。
+
 ## 常见问题
 
 **忘记密码，或者提示"登录失败次数过多"**

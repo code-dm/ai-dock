@@ -1,0 +1,57 @@
+name: 后台镜像
+
+# 服务器内存小，不在上面编译。在这里构建好，下载后用 docker load 导入，见 docs/admin.md：
+#   gh workflow run server-image.yml
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建
+        run: |
+          tag=${GITHUB_SHA::7}
+          for t in server web; do
+            docker build -f deploy/Dockerfile --target $t -t aidock-$t:$tag .
+          done
+          docker save aidock-server:$tag aidock-web:$tag | gzip > aidock-images.tar.gz
+          ls -lh aidock-images.tar.gz
+      - name: 用这份镜像启动一次，检查各个域名
+        working-directory: deploy/shared
+        run: |
+          docker network create --subnet 172.31.99.0/24 front
+          {
+            echo DOMAIN=example.com
+            echo POSTGRES_PASSWORD=ci-only
+            echo IMAGE_TAG=${GITHUB_SHA::7}
+            echo PROXY_NETWORK=front
+            echo PROXY_SUBNET=172.31.99.0/24
+          } > .env
+          mkdir -p catalog get dl/aidock/v0.0.1
+          cp -r placeholder site
+          echo script > get/install.sh; echo package > dl/aidock/v0.0.1/a.dmg
+          docker compose up -d --wait --wait-timeout 90 || { docker compose logs; exit 1; }
+          sleep 3
+          check() { # 域名 路径 状态码 [内容]
+            out=$(docker run --rm --network front curlimages/curl -s -o /dev/stderr -w '%{http_code}' -H "Host: $1" "http://aidock-web$2" 2>body || true)
+            echo "$1$2 -> $out"
+            [ "$out" = "$3" ] || { cat body; docker compose logs --tail 30; exit 1; }
+            [ -z "${4:-}" ] || grep -q "$4" body || { cat body; exit 1; }
+          }
+          check example.com / 200 AIDock
+          check get.example.com /install.sh 200 script
+          check dl.example.com /aidock/v0.0.1/a.dmg 200 package
+          check dl.example.com /aidock/latest.json 404
+          check api.example.com /api/v1/config 200 '{'
+          check api.example.com /admin/api/session 404
+          check admin.example.com / 200 '<div id="root"'
+          check other.example.com / 000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aidock-images
+          path: aidock-images.tar.gz
+          compression-level: 0
+          retention-days: 7

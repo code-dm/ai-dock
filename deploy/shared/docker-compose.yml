@@ -1,0 +1,71 @@
+# 和别的网站共用一台服务器：80 / 443 端口归那个网站的 Caddy，由它签发证书并转发到这里的 web。
+# 部署步骤见 docs/admin.md 的“与其他网站共用服务器”。
+name: aidock
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aidock
+      POSTGRES_DB: aidock
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里填写 POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "aidock"]
+      interval: 5s
+      retries: 20
+    mem_limit: 256m
+
+  server:
+    image: aidock-server:${IMAGE_TAG:?请在 .env 里填写 IMAGE_TAG}
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://aidock:${POSTGRES_PASSWORD}@postgres:5432/aidock
+      AIDOCK_PUBLIC_URL: https://api.${DOMAIN:?请在 .env 里填写 DOMAIN}
+      # 与下面的内部网段一致：只采信 web 传来的用户 IP
+      AIDOCK_TRUSTED_PROXIES: 172.30.53.0/24
+    volumes:
+      - ./catalog:/catalog:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+
+  # 只有它接入 Caddy 所在的网络，不对外开放端口
+  web:
+    image: aidock-web:${IMAGE_TAG}
+    pull_policy: never
+    restart: unless-stopped
+    depends_on: [server]
+    environment:
+      DOMAIN: ${DOMAIN}
+      PROXY_SUBNET: ${PROXY_SUBNET:?请在 .env 里填写 PROXY_SUBNET}
+      NGINX_ENVSUBST_FILTER: "^(DOMAIN|PROXY_SUBNET)$$"
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./site:/srv/site:ro
+      - ./get:/srv/get:ro
+      - ./dl:/srv/dl:ro
+    networks:
+      default:
+      proxy:
+        aliases: [aidock-web]
+    mem_limit: 128m
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.53.0/24
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?请在 .env 里填写 PROXY_NETWORK}
+
+volumes:
+  postgres:
