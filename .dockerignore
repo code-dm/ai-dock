@@ -1,0 +1,12 @@
+# 默认排除全部，只放行构建需要的文件，避免把密钥、证书带进镜像
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!apps/admin
+!deploy/nginx
+# 不会编译桌面应用，但它是 workspace 成员，cargo 需要能读到它
+!apps/desktop/src-tauri
+**/node_modules
+**/dist
+**/.env

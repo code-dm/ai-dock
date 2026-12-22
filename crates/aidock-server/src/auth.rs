@@ -25,7 +25,7 @@ use subtle::ConstantTimeEq;
 
 use crate::error::{ApiJson, AppError, Result};
 use crate::net::ClientIp;
-use crate::{App, audit, hex};
+use crate::{App, audit, hex, images};
 
 /// `__Host-` 前缀让浏览器强制要求 Secure、Path=/ 且不能带 Domain。
 const COOKIE: &str = "__Host-aidock_admin";
@@ -58,8 +58,22 @@ pub async fn require_admin(
     mut req: Request,
     next: Next,
 ) -> Result<Response> {
+    match authenticate(&app, req.method(), req.headers()).await {
+        Ok(admin) => {
+            req.extensions_mut().insert(admin);
+            Ok(next.run(req).await)
+        }
+        Err(e) => {
+            // 上传图片时，不读完请求体就断开连接，nginx 会返回 502 而不是这里的错误
+            let _ = axum::body::to_bytes(req.into_body(), images::MAX_BYTES).await;
+            Err(e)
+        }
+    }
+}
+
+async fn authenticate(app: &App, method: &Method, headers: &HeaderMap) -> Result<Admin> {
     let unauthorized = || AppError::new(StatusCode::UNAUTHORIZED, "unauthorized", "请先登录");
-    let token = session_cookie(req.headers()).ok_or_else(unauthorized)?;
+    let token = session_cookie(headers).ok_or_else(unauthorized)?;
     let token_hash = Sha256::digest(token).to_vec();
     let (id, username, csrf_token): (i64, String, String) = sqlx::query_as(
         "SELECT a.id, a.username, s.csrf_token FROM sessions s JOIN admins a ON a.id = s.admin_id
@@ -70,8 +84,8 @@ pub async fn require_admin(
     .await?
     .ok_or_else(unauthorized)?;
 
-    if !matches!(*req.method(), Method::GET | Method::HEAD) {
-        let sent = req.headers().get("x-csrf-token").map(|v| v.as_bytes());
+    if !matches!(*method, Method::GET | Method::HEAD) {
+        let sent = headers.get("x-csrf-token").map(|v| v.as_bytes());
         if !sent.is_some_and(|s| bool::from(s.ct_eq(csrf_token.as_bytes()))) {
             return Err(AppError::new(
                 StatusCode::FORBIDDEN,
@@ -80,13 +94,12 @@ pub async fn require_admin(
             ));
         }
     }
-    req.extensions_mut().insert(Admin {
+    Ok(Admin {
         id,
         username,
         csrf_token,
         token_hash,
-    });
-    Ok(next.run(req).await)
+    })
 }
 
 fn session_cookie(headers: &HeaderMap) -> Option<&str> {

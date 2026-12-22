@@ -1,0 +1,67 @@
+# 部署步骤见 docs/admin.md。先把 .env.example 复制为 .env 并填写。
+name: aidock
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aidock
+      POSTGRES_DB: aidock
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里填写 POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "aidock"]
+      interval: 5s
+      retries: 20
+
+  # 不对外开放端口，只能通过 nginx 访问
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: server
+      args:
+        CARGO_MIRROR: ${CARGO_MIRROR:-}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://aidock:${POSTGRES_PASSWORD}@postgres:5432/aidock
+      AIDOCK_PUBLIC_URL: https://${API_DOMAIN:?请在 .env 里填写 API_DOMAIN}
+      # 与下面的内部网段一致：只采信 nginx 传来的用户 IP
+      AIDOCK_TRUSTED_PROXIES: 172.30.53.0/24
+    volumes:
+      - ./catalog:/catalog:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  nginx:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: web
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    restart: unless-stopped
+    depends_on: [server]
+    ports: ["80:80", "443:443"]
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?请在 .env 里填写 ADMIN_DOMAIN}
+      NGINX_ENVSUBST_FILTER: "^(API|ADMIN)_DOMAIN$$"
+    volumes:
+      - ./certs:/etc/nginx/certs:ro
+      - ./nginx/real-ip.conf:/etc/nginx/real-ip.conf:ro
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.53.0/24
+
+volumes:
+  postgres:

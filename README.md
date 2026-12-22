@@ -9,6 +9,7 @@ AIDock 是一个帮助非专业用户安装 AI 工具的桌面助手，支持 Wo
 >   安装方式覆盖 macOS 的 dmg / zip / pkg 和 Windows 的 MSIX / exe / msi，安装前都校验厂商签名。从微软商店接口下载还在开发。
 > - **M3 图形界面（进行中）**：工具列表、安装进度与取消、排队、打开、更新、卸载、环境诊断、清理空间、帮助。
 >   客服信息填在 `apps/desktop/src/support.json`，留空的项不显示。
+> - **M4 后台（进行中）**：服务端、管理页面和部署配置已完成，客户端还没有接入远程配置。
 
 ## 目录结构
 
@@ -17,10 +18,14 @@ crates/
   aidock-types/   客户端、命令行、服务端共用的数据类型（Recipe、Catalog）
   aidock-core/    安装引擎：环境探测、清单、下载、私有 Node、npm 安装、检测与卸载
   aidock-cli/     `aidock` 命令行
+  aidock-server/  后台服务：客服、交流群、工具展示、版本灰度、匿名安装统计（axum + PostgreSQL）
   xtask/          开发与发布工具：生成 Schema、校验清单、密钥、签名清单、sidecar、发布清单
 apps/desktop/     Tauri 2 + React 桌面应用（只在 macOS / Windows 上构建）
+apps/admin/       管理后台页面（React + Ant Design）
+deploy/           后台的 Docker Compose 部署配置
 scripts/          一行命令安装脚本 install.sh（macOS）和 install.ps1（Windows），以及测试
 docs/release.md   发布流程，以及需要配置的证书和密钥
+docs/admin.md     后台的部署、备份和升级
 docs/runtime.md   私有 Node.js 运行时：版本选择、下载校验、如何升级
 recipes/          工具清单 YAML，是清单内容的唯一来源
 schemas/          由 aidock-types 生成的 JSON Schema（不要手改）
@@ -48,6 +53,25 @@ cd apps/desktop && pnpm install && pnpm tauri dev    # 仅限 macOS / Windows
 cd apps/desktop && pnpm dev      # 只看界面：用浏览器打开 http://localhost:1420，数据是模拟的（src/mock.ts）
 cd apps/desktop && pnpm test     # 界面交互测试
 ```
+
+## 后台开发
+
+需要一个本机的 PostgreSQL。正式部署见 `docs/admin.md`。
+
+```bash
+export DATABASE_URL=postgres://<用户>:<密码>@localhost:5432/aidock
+export AIDOCK_PUBLIC_URL=http://localhost:8080
+cargo run -p aidock-server -- create-admin --username <用户名>
+cargo run -p aidock-server       # 启动时自动执行数据库迁移
+cd apps/admin && pnpm install && pnpm dev    # 打开 http://localhost:1430
+
+# 接口测试会新建临时库，用完删除，所以账号要有建库权限；没有设置时跳过这些测试
+TEST_DATABASE_URL=postgres://<用户>:<密码>@localhost:5432/postgres cargo test -p aidock-server
+```
+
+- 服务端**没有清单签名私钥**，`/api/v1/catalog` 只是原样返回已签名的文件。
+- 后台配置没有签名，所以只能影响显示，不能影响下载地址和安装方式。
+- 已发布的迁移文件（`crates/aidock-server/migrations/`）不能修改，要改表结构就新增一个。
 
 ## 安装 AIDock
 

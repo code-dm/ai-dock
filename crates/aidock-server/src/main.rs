@@ -1,10 +1,12 @@
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 
 use aidock_server::settings::{self, Settings};
 use aidock_server::{App, auth, connect, serve};
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use sqlx::PgPool;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::prelude::*;
 
 /// AIDock 后台服务。不带子命令时启动服务。
 #[derive(Parser)]
@@ -35,9 +37,7 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    init_log();
     match Cli::parse().command.unwrap_or(Command::Serve) {
         Command::Serve => {
             let settings = Settings::from_env()?;
@@ -62,6 +62,20 @@ async fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn init_log() {
+    let layer = tracing_subscriber::fmt::layer()
+        .with_target(false)
+        .with_ansi(std::io::stdout().is_terminal());
+    // sqlx 会把数据库的普通提示也记成 INFO
+    let filter = Targets::new()
+        .with_default(LevelFilter::INFO)
+        .with_target("sqlx", LevelFilter::WARN);
+    tracing_subscriber::registry()
+        .with(layer)
+        .with(filter)
+        .init();
 }
 
 /// 还没有管理员时，用环境变量创建。已经有了就忽略这两个变量，不会改动现有的密码。
