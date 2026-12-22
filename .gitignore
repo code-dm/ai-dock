@@ -1,6 +1,7 @@
 /target
 **/node_modules
 apps/desktop/dist
+apps/admin/dist
 apps/desktop/src-tauri/gen
 *.pem
 *.key
@@ -11,3 +12,9 @@ apps/desktop/src-tauri/gen
 apps/desktop/src-tauri/binaries/
 /dist
 apps/desktop/tauri-build.log
+
+# 部署服务器上的密码、证书和清单
+/deploy/.env
+/deploy/certs/*
+/deploy/catalog/*
+!/deploy/*/.gitkeep
