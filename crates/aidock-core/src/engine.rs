@@ -1163,6 +1163,8 @@ mod tests {
         ));
     }
 
+    // macOS 的安装流程会先用 /bin/ps 检查应用是否在运行，Windows 上没有这个命令
+    #[cfg(unix)]
     #[tokio::test]
     async fn downloads_can_be_cancelled_and_resumed() {
         use crate::download::test_server::{Route, start};
@@ -1187,8 +1189,8 @@ mod tests {
                 assert!(cancel.request());
             }
         };
-        let result = e.install_cancellable(&r, &on, &cancel).await;
-        assert_eq!(result.unwrap_err().kind(), ErrorKind::Cancelled);
+        let err = e.install_cancellable(&r, &on, &cancel).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Cancelled, "{err}");
         let part = home.path().join("cache/chatgpt-x64.dmg.part");
         assert!(part.metadata().unwrap().len() < body.len() as u64);
         // 锁已释放，可以重新安装

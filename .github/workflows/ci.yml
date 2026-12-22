@@ -156,6 +156,12 @@ jobs:
             env -i HOME="$HOME" PATH=/usr/bin:/bin "$HOME/.aidock/bin/${t##*:}" --version
           done
           grep -q '.aidock/bin' ~/.zprofile
+          # 应当在新的终端窗口里运行
+          target/debug/aidock open claude-code
+          sleep 10
+          ps -axo pid,tty,command | grep -i '[c]laude' | tee ps.txt
+          grep -q ttys ps.txt || { echo "::error::终端里没有运行 Claude Code"; exit 1; }
+          pkill -x Terminal || true
       - name: 在只有系统目录的 PATH 下运行（Windows）
         if: runner.os == 'Windows'
         shell: pwsh
