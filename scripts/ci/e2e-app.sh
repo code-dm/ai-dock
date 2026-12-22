@@ -29,6 +29,7 @@ for id in "$@"; do
   start=$SECONDS
   # 有的应用收到退出请求也不退出（比如在等登录），列出它的进程便于排查，再强制退出
   if ! "$aidock" quit "$id"; then
+    # shellcheck disable=SC2009 # 要看完整路径和父进程，pgrep 做不到
     [ "${RUNNER_OS:-}" = Windows ] || ps -axo pid,ppid,comm | grep '/Applications/' || true
     "$aidock" quit --force "$id"
   fi

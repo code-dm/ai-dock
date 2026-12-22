@@ -160,8 +160,8 @@ docker compose up -d
 ```
 
 目录：`site/` 官网，`get/` 安装脚本，`dl/aidock/` 安装包和 `latest.json`，`catalog/` 签好名的工具清单。
-修改 Caddyfile 后，先 `caddy validate` 再 `caddy reload`。编辑时要直接写入原文件，不能用新文件替换它，
-否则容器里看到的还是旧内容。
+修改 Caddyfile 后，把它复制进 berth 的 Caddy 容器，先 `caddy validate` 再 `caddy reload`，不要直接用容器里的
+`/etc/caddy/Caddyfile`：berth 发布时会换掉磁盘上的文件，容器重启之前看到的一直是旧内容。
 
 ## 常见问题
 

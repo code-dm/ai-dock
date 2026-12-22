@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: 平台（macOS 机器较贵）
+        description: 平台（macOS 机器较贵；macos 排不到机器时用 macos-15-intel，打出的包一样）
         type: choice
-        options: [all, macos, windows]
+        options: [all, macos, macos-15-intel, windows]
         default: all
 
 permissions:
@@ -22,10 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.scope == 'all' && '["macos-latest", "windows-latest"]' || format('["{0}-latest"]', inputs.scope)) }}
+        os: ${{ fromJSON(inputs.scope == 'all' && '["macos-latest", "windows-latest"]' || format(endsWith(inputs.scope, '-intel') && '["{0}"]' || '["{0}-latest"]', inputs.scope)) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
+      AIDOCK_API_URL: ${{ vars.API_BASE_URL }}
       TARGET: ${{ startsWith(matrix.os, 'macos') && 'universal-apple-darwin' || 'x86_64-pc-windows-msvc' }}
     steps:
       - uses: actions/checkout@v4
@@ -61,6 +62,13 @@ jobs:
           codesign --verify --deep --strict mnt/AIDock.app
           lipo -archs mnt/AIDock.app/Contents/MacOS/AIDock
           mnt/AIDock.app/Contents/MacOS/aidock-cli list
+          mkdir shots
+          open mnt/AIDock.app
+          sleep 12
+          pgrep -x AIDock || { echo "::error::AIDock 启动后退出了"; exit 1; }
+          screencapture -x shots/macos.png || true
+          pkill -x AIDock
+          sleep 2
           hdiutil detach mnt
       - name: 检查：静默安装、启动、卸载（Windows）
         if: runner.os == 'Windows'
@@ -87,3 +95,10 @@ jobs:
           path: out
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 截图-${{ runner.os }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
