@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
+use crate::msstore::stable_url;
+
 /// 每个地址最多尝试的次数（网络中断、服务器 5xx 时重试）。
 const ATTEMPTS_PER_URL: u32 = 3;
 
@@ -141,19 +143,7 @@ impl Downloader {
 
     /// 读取一个小文件，超过 `max` 字节时放弃。整体时限由调用方控制。
     pub(crate) async fn small(&self, url: &str, max: usize) -> Result<Vec<u8>, String> {
-        let r = self.client.get(url).send().await;
-        let r = r
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(|e| describe(&e.without_url()))?;
-        let mut body = Vec::new();
-        let mut stream = r.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            body.extend_from_slice(&chunk.map_err(|e| describe(&e.without_url()))?);
-            if body.len() > max {
-                return Err("内容过大".into());
-            }
-        }
-        Ok(body)
+        read_small(self.client.get(url), max).await
     }
 
     /// 提交一段 JSON，不关心返回的内容。整体时限由调用方控制。
@@ -171,9 +161,32 @@ impl Downloader {
 
     /// 读取厂商版本接口返回的 JSON。
     pub async fn json(&self, url: &str) -> Result<serde_json::Value, DownloadError> {
+        self.query(|| self.client.get(url)).await
+    }
+
+    /// 提交一段 JSON，读取返回的 JSON。只用于查询，失败时会重复提交。
+    pub(crate) async fn post_json(
+        &self,
+        url: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, DownloadError> {
+        let body = body.to_string();
+        self.query(|| {
+            self.client
+                .post(url)
+                .header(CONTENT_TYPE, "application/json")
+                .body(body.clone())
+        })
+        .await
+    }
+
+    async fn query(
+        &self,
+        request: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<serde_json::Value, DownloadError> {
         const MAX: usize = 4 * 1024 * 1024;
         let once = async || -> Result<serde_json::Value, String> {
-            let body = self.small(url, MAX).await?;
+            let body = read_small(request(), MAX).await?;
             serde_json::from_slice(&body).map_err(|e| format!("不是有效的 JSON：{e}"))
         };
         let mut last = String::new();
@@ -215,6 +228,7 @@ impl Downloader {
                 errors.push(format!("{url}：不是 https 地址，已拒绝"));
                 continue;
             }
+            let shown = stable_url(url);
             let mut last = String::new();
             for attempt in 0..ATTEMPTS_PER_URL {
                 if attempt > 0 {
@@ -229,7 +243,7 @@ impl Downloader {
                             remove_quietly(&part).await;
                             remove_quietly(&meta).await;
                             errors.push(format!(
-                                "{url}：文件校验失败（期望 {expected}，实际 {actual}）"
+                                "{shown}：文件校验失败（期望 {expected}，实际 {actual}）"
                             ));
                             continue 'urls;
                         }
@@ -238,13 +252,13 @@ impl Downloader {
                         return Ok(actual);
                     }
                     Err(Failure::NextUrl(msg)) => {
-                        errors.push(format!("{url}：{msg}"));
+                        errors.push(format!("{shown}：{msg}"));
                         continue 'urls;
                     }
                     Err(Failure::Retry(msg)) => last = msg,
                 }
             }
-            errors.push(format!("{url}：{last}"));
+            errors.push(format!("{shown}：{last}"));
         }
         Err(DownloadError::AllFailed(errors.join("\n")))
     }
@@ -267,7 +281,7 @@ impl Downloader {
         };
         let resume = saved
             .as_ref()
-            .filter(|m| m.url == url && existing > 0)
+            .filter(|m| m.url == stable_url(url) && existing > 0)
             .and_then(|m| m.validator.as_deref().map(|v| (v, m.total)));
         let mut req = self.client.get(url);
         match resume {
@@ -279,7 +293,10 @@ impl Downloader {
             }
             None => existing = 0,
         }
-        let resp = req.send().await.map_err(|e| Failure::Retry(describe(&e)))?;
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| Failure::Retry(describe(&e.without_url())))?;
         let status = resp.status();
 
         let append = match status {
@@ -316,7 +333,7 @@ impl Downloader {
         let validator = strong_validator(resp.headers());
         let total = resp.content_length().map(|n| n + existing);
         let meta = PartMeta {
-            url: url.to_string(),
+            url: stable_url(url).to_string(),
             validator,
             total,
         };
@@ -338,7 +355,7 @@ impl Downloader {
         progress(done, total);
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| Failure::Retry(describe(&e)))?;
+            let chunk = chunk.map_err(|e| Failure::Retry(describe(&e.without_url())))?;
             if total.is_some_and(|t| done + chunk.len() as u64 >= t) {
                 // 下完就不能取消了，写入最后一块前让出一次，保证之前的取消请求已被处理
                 tokio::task::yield_now().await;
@@ -375,6 +392,22 @@ pub(crate) fn ensure_crypto_provider() {
     }
 }
 
+async fn read_small(req: reqwest::RequestBuilder, max: usize) -> Result<Vec<u8>, String> {
+    let r = req.send().await;
+    let r = r
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| describe(&e.without_url()))?;
+    let mut body = Vec::new();
+    let mut stream = r.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        body.extend_from_slice(&chunk.map_err(|e| describe(&e.without_url()))?);
+        if body.len() > max {
+            return Err("内容过大".into());
+        }
+    }
+    Ok(body)
+}
+
 /// 把网络错误转成用户看得懂的话。
 fn describe(e: &reqwest::Error) -> String {
     if e.is_timeout() {
@@ -408,6 +441,13 @@ fn content_range_start(v: &str) -> Option<u64> {
         .trim()
         .parse()
         .ok()
+}
+
+/// 删除没有下载完的部分。
+pub(crate) fn remove_partial(dest: &Path) {
+    for suffix in [".part", ".part.json"] {
+        let _ = std::fs::remove_file(with_suffix(dest, suffix));
+    }
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {

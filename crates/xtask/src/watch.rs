@@ -8,8 +8,8 @@ use std::time::Duration;
 use aidock_core::download::Downloader;
 use aidock_core::engine::Engine;
 use aidock_core::env::Arch;
-use aidock_core::npm;
 use aidock_core::types::{Platform, Recipe, SignedCatalog, Source};
+use aidock_core::{msstore, npm};
 use anyhow::{Result, bail};
 
 /// 对外请求只说明自己是链接检查工具，不带项目信息。
@@ -83,8 +83,23 @@ async fn check_all(recipes: &[Recipe], catalog_url: Option<&str>) -> Result<Vec<
             }
         }
     }
+    // 只查商店目录：取下载地址的接口用微软自己的根证书，这里（Linux）不信任它
+    let dl = Downloader::with_user_agent(USER_AGENT)?;
+    for r in recipes {
+        if let Some(pr) = &r.platforms.windows
+            && let Source::MsStore { product_id, .. } = &pr.source
+            && let Some(id) = &pr.verify.msix_identity
+        {
+            let found = msstore::category(&dl, product_id, &id.name).await;
+            report(
+                format!("{}（微软商店备用下载）", r.name),
+                found
+                    .map(|_| "已上架".into())
+                    .map_err(|e| one_line(&e.to_string())),
+            );
+        }
+    }
     if let Some(url) = catalog_url {
-        let dl = Downloader::with_user_agent(USER_AGENT)?;
         report("在线工具清单".into(), check_catalog(&dl, url).await);
     }
     Ok(failed)

@@ -129,11 +129,16 @@ fn space(home: &Path) -> Check {
 /// 收到任何 HTTP 响应都算能连上；这里只关心网络通不通。
 async fn network(engine: &Engine, recipes: &[Recipe]) -> Vec<Check> {
     let mut hosts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // 首选服务器连不上时，可以改从微软商店下载的工具
+    let mut in_store = Vec::new();
     if let Some(p) = engine.environment().platform {
         for r in recipes {
             let Some(pr) = r.platforms.get(p) else {
                 continue;
             };
+            if matches!(pr.source, Source::MsStore { .. }) {
+                in_store.push(r.name.clone());
+            }
             for host in source_hosts(&pr.source) {
                 let names = hosts.entry(host).or_default();
                 if !names.contains(&r.name) {
@@ -152,11 +157,13 @@ async fn network(engine: &Engine, recipes: &[Recipe]) -> Vec<Check> {
         let ok = reach(format!("https://{host}/")).await;
         (host, names, ok)
     }));
-    let (mirror, each) = tokio::join!(mirror, each);
+    let store =
+        async { !in_store.is_empty() && reach(format!("https://{}/", crate::msstore::HOST)).await };
+    let (mirror, each, store) = tokio::join!(mirror, each, store);
 
     let total = each.len();
     let bad: Vec<_> = each.into_iter().filter(|(_, _, ok)| !ok).collect();
-    if !mirror && bad.len() == total {
+    if !mirror && !store && bad.len() == total {
         return vec![check(
             "网络",
             Level::Fail,
@@ -178,6 +185,18 @@ async fn network(engine: &Engine, recipes: &[Recipe]) -> Vec<Check> {
         out.push(check("官方下载服务器", Level::Ok, "全部可以连接", None));
     }
     for (host, names, _) in bad {
+        if store && names.iter().all(|n| in_store.contains(n)) {
+            out.push(check(
+                "官方下载服务器",
+                Level::Info,
+                format!(
+                    "{} 的首选服务器连接不上（{host}），安装时会自动改从微软商店下载",
+                    names.join("、")
+                ),
+                None,
+            ));
+            continue;
+        }
         out.push(check(
             "官方下载服务器",
             Level::Warn,

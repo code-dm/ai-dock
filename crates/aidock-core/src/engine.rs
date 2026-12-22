@@ -15,6 +15,7 @@ use crate::git::{self, GitError};
 use crate::launch::{self, LaunchError};
 use crate::macapp::{self, MacAppError};
 use crate::msix::{self, MsixError};
+use crate::msstore;
 use crate::npm::{self, NpmError};
 use crate::runtime::{self, NodeRuntime, RuntimeError};
 use crate::state::{InstallLock, State, ToolState, now_secs};
@@ -326,11 +327,20 @@ impl Engine {
             .platform_recipe(r)
             .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
         self.check_os(r, pr)?;
-        let (url, version) = self.package_url(r).await?;
-        let size = match &url {
+        let (url, mut version) = self.package_url(r).await?;
+        let mut size = match &url {
             Some(u) => self.dl.size(u).await,
             None => None,
         };
+        // 厂商的服务器连不上，安装时会改用微软商店
+        if size.is_none()
+            && let Source::MsStore { product_id, .. } = &pr.source
+            && let (Some(id), Some(arch)) = (&pr.verify.msix_identity, self.env.host_arch)
+            && let Ok(p) = msstore::latest(&self.dl, product_id, &id.name, arch).await
+        {
+            size = p.size;
+            version = Some(p.version);
+        }
         Ok(Plan {
             version,
             size,
@@ -494,12 +504,13 @@ impl Engine {
             }
             (
                 Source::MsStore {
-                    fallback_direct: Some(url),
-                    ..
+                    product_id,
+                    fallback_direct,
                 },
                 Method::Msix,
             ) => {
-                let version = self.install_msix(r, pr, url, on).await?;
+                let cdn = fallback_direct.as_deref();
+                let version = self.install_msix(r, pr, product_id, cdn, on).await?;
                 (Some(version), Vec::new())
             }
             (Source::Direct { .. } | Source::Api { .. } | Source::Versioned { .. }, m) => {
@@ -529,12 +540,29 @@ impl Engine {
         })
     }
 
-    /// 下载厂商 CDN 上的 MSIX，校验签名与包身份后按当前用户安装，返回版本号。
+    /// 厂商 CDN 上的 MSIX。连不上时返回空。
+    async fn cdn_package(&self, pr: &PlatformRecipe, url: String) -> Option<Remote> {
+        let etag = self.dl.etag(&url).await;
+        if etag.is_none() {
+            self.dl.probe(&url).await.ok()?;
+        }
+        Some(Remote {
+            etag,
+            sha256: pr.verify.sha256.clone(),
+            version: None,
+            url,
+        })
+    }
+
+    /// 下载 MSIX，校验签名与包身份后按当前用户安装，返回版本号。
+    ///
+    /// 先用厂商 CDN（`cdn`）；没有、连不上或下载失败时，改从微软商店下载。
     async fn install_msix(
         &self,
         r: &Recipe,
         pr: &PlatformRecipe,
-        url: &str,
+        product_id: &str,
+        cdn: Option<&str>,
         on: EventFn<'_>,
     ) -> Result<String, EngineError> {
         let arch = self
@@ -547,13 +575,32 @@ impl Engine {
             return Err(MsixError::WrongPackage("清单缺少签名或包身份信息".into()).into());
         };
 
-        let url = crate::env::expand_url(url, arch);
-        // 不能和微软商店的版本比较：厂商 CDN 上的包常常落后于商店，会每次都判断为“有新版”
-        let pkg = Remote {
-            etag: self.dl.etag(&url).await,
-            sha256: pr.verify.sha256.clone(),
-            version: None,
-            url,
+        let cache = self.home.join("cache");
+        // 两个来源的文件分开放：版本可能不同，不能接着对方没下完的部分下载
+        let cdn_file = cache.join(format!("{}-{arch}.msix", r.id));
+        let store_file = cache.join(format!("{}-{arch}-store.msix", r.id));
+        let store = async || -> Result<Remote, EngineError> {
+            let p = msstore::latest(&self.dl, product_id, &identity.name, arch).await?;
+            Ok(Remote {
+                // 下载地址每次都变，用文件哈希判断有没有更新
+                etag: Some(format!("sha256:{}", p.sha256)),
+                sha256: Some(p.sha256),
+                version: Some(p.version),
+                url: p.url,
+            })
+        };
+
+        // CDN 能用时不和微软商店比较版本：CDN 上的包常常落后于商店，会每次都判断为“有新版”
+        let from_cdn = match cdn {
+            Some(url) => {
+                self.cdn_package(pr, crate::env::expand_url(url, arch))
+                    .await
+            }
+            None => None,
+        };
+        let (mut pkg, mut file, can_switch) = match from_cdn {
+            Some(p) => (p, &cdn_file, true),
+            None => (store().await?, &store_file, false),
         };
         let have = msix::installed_version(&identity.name).await?;
         if let Some(v) = &have
@@ -562,16 +609,23 @@ impl Engine {
             return Ok(v.clone());
         }
 
-        let file = self
-            .home
-            .join("cache")
-            .join(format!("{}-{arch}.msix", r.id));
-        self.fetch(r, &pkg, &file, on).await?;
+        if let Err(e) = self.fetch(r, &pkg, file, on).await {
+            let lost = matches!(e, EngineError::Download(DownloadError::AllFailed(_)));
+            if !can_switch || !lost {
+                return Err(e);
+            }
+            // 商店也查不到时，提示最初的错误
+            let Ok(p) = store().await else {
+                return Err(e);
+            };
+            (pkg, file) = (p, &store_file);
+            self.fetch(r, &pkg, file, on).await?;
+        }
 
         on(Event::Step { step: Step::Verify });
         let checked = async {
-            msix::verify_signature(&file, signer).await?;
-            let m = msix::read_manifest(&file)?;
+            msix::verify_signature(file, signer).await?;
+            let m = msix::read_manifest(file)?;
             msix::check_manifest(&m, identity, arch, &self.env.os_version)?;
             Ok::<_, MsixError>(m)
         }
@@ -580,7 +634,7 @@ impl Engine {
             Ok(m) => m,
             Err(e) => {
                 // 没通过校验的文件不留在磁盘上
-                discard(&file);
+                discard(file);
                 return Err(e.into());
             }
         };
@@ -592,7 +646,7 @@ impl Engine {
                 on(Event::Step {
                     step: Step::InstallApp,
                 });
-                msix::install(&file).await?;
+                msix::install(file).await?;
                 manifest.version
             }
         };
@@ -607,7 +661,10 @@ impl Engine {
             },
         );
         state.save(&self.home)?;
-        discard(&file);
+        // 换过来源时，另一个文件可能只下了一半
+        for f in [&cdn_file, &store_file] {
+            discard(f);
+        }
         Ok(version)
     }
 
@@ -1114,6 +1171,7 @@ fn etag_file(file: &Path) -> PathBuf {
 fn discard(file: &Path) {
     let _ = std::fs::remove_file(file);
     let _ = std::fs::remove_file(etag_file(file));
+    crate::download::remove_partial(file);
 }
 
 fn method_name(m: &Method) -> &'static str {

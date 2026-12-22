@@ -151,8 +151,8 @@ pub enum Source {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x64_url: Option<String>,
     },
-    /// 微软商店：通过 displaycatalog + SFS 接口获取官方 MSIX；
-    /// 若提供 `fallback_direct`，会与厂商 CDN 比较版本取较新者。
+    /// 微软商店里的应用，安装官方 MSIX。若提供 `fallback_direct`（厂商 CDN 上的同一个应用），
+    /// 会先用它，连不上时再从微软商店下载。
     MsStore {
         product_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

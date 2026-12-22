@@ -411,6 +411,27 @@ jobs:
           if grep '下载安装包' again.txt; then echo "::error::已是最新版却重新下载"; exit 1; fi
           target/debug/aidock uninstall chatgpt
           target/debug/aidock list | grep '^chatgpt .*未安装'
+      # 又要下载 800 多 MB，只在手动触发时测
+      - name: OpenAI 的服务器连不上时，改从微软商店安装 ChatGPT
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          hosts=/c/Windows/System32/drivers/etc/hosts
+          cp "$hosts" hosts.bak
+          trap 'cat hosts.bak > "$hosts"; ipconfig //flushdns > /dev/null' EXIT
+          printf '\r\n127.0.0.1 persistent.oaistatic.com\r\n' >> "$hosts"
+          ipconfig //flushdns > /dev/null
+          if curl -sI -m 10 https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix; then
+            echo "::error::没能屏蔽 OpenAI 的服务器，这个测试没有意义"; exit 1
+          fi
+          target/debug/aidock doctor | tee doctor.txt
+          grep '自动改从微软商店下载' doctor.txt
+          target/debug/aidock install chatgpt
+          target/debug/aidock list | grep '^chatgpt .*已安装'
+          target/debug/aidock install chatgpt 2>&1 | tee again.txt
+          if grep '下载安装包' again.txt; then echo "::error::已是最新版却重新下载"; exit 1; fi
+          if ls ~/.aidock/cache | grep chatgpt; then echo "::error::缓存没有清理"; exit 1; fi
+          target/debug/aidock uninstall chatgpt
       # exe 安装包每个 400 MB 以上：推送时只测一个，手动触发时全测
       - name: 国内桌面应用（exe）
         shell: bash

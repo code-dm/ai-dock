@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=../schemas/recipe.schema.json
 # Windows 安装方式参考 zktww/chatgpt-installer（MIT）：官方 MSIX + 微软签名与包身份校验。
 # 已向微软商店目录核实（2026-12-22）：包名为 OpenAI.Codex，没有 VCLibs 等框架依赖，要求 Windows 10 2004 以上。
+# 先从 OpenAI 的服务器（fallback_direct）下载，连不上时自动改从微软商店（product_id）下载同一个应用。
 # macOS 的 Team ID、bundle id、最低系统版本读自官方安装包（2026-12-22）。旧地址 sidekick/public/ChatGPT.dmg
 # 已停止更新，不要使用。两种架构的文件名不统一，所以单独写 x64_url。
 id: chatgpt

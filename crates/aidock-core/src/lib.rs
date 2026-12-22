@@ -23,6 +23,7 @@ pub mod git;
 pub mod launch;
 pub mod macapp;
 pub mod msix;
+pub mod msstore;
 pub mod npm;
 pub mod online;
 pub mod paths;
