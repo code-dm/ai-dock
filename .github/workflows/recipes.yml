@@ -8,7 +8,7 @@ name: 发布工具清单
 on:
   push:
     branches: [main]
-    paths: ["recipes/**", "keys/**", ".github/workflows/recipes.yml"]
+    paths: ["recipes/*.yaml", "keys/**", ".github/workflows/recipes.yml"]
   schedule:
     - cron: "17 2 * * 1" # 每周一，北京时间 10:17
   workflow_dispatch:
