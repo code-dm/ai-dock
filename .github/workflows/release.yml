@@ -73,6 +73,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
         run: |
+          # 未配置的 Secret 会以空字符串出现在环境里；Tauri 只要看到变量存在就会去导入证书或公证，
+          # 所以把空值的变量去掉，才能真正走"未签名"的路径
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || unset "$v"
+          done
           pnpm tauri build --target universal-apple-darwin \
             --config src-tauri/tauri.release.conf.json \
             --config "$(jq -nc --arg k "$UPDATER_PUBKEY" '{plugins:{updater:{pubkey:$k}}}')"
