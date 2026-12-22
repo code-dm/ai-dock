@@ -139,6 +139,18 @@ pub enum Source {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sha256_pointer: Option<String>,
     },
+    /// 厂商的版本接口只给出版本号，下载地址按固定规则拼成。
+    /// 下载地址中的 `{version}` 会替换为接口返回的版本号。
+    Versioned {
+        /// 版本接口（返回 JSON）。
+        version_url: String,
+        /// 版本号在 JSON 中的位置（JSON Pointer）。
+        version_pointer: String,
+        url: String,
+        /// x64（Intel）专用链接；不填则都用 `url`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x64_url: Option<String>,
+    },
     /// 微软商店：通过 displaycatalog + SFS 接口获取官方 MSIX；
     /// 若提供 `fallback_direct`，会与厂商 CDN 比较版本取较新者。
     MsStore {
@@ -180,6 +192,9 @@ pub enum Method {
         /// 静默安装参数，例如 `["/S"]`。
         #[serde(default)]
         silent_args: Vec<String>,
+        /// 静默卸载参数。只在应用没有登记静默卸载命令（QuietUninstallString）时需要。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        uninstall_args: Vec<String>,
     },
     /// Windows：`msiexec /i`，只显示进度条。
     Msi,
@@ -269,6 +284,7 @@ pub struct Detect {
     pub appx_name: Option<String>,
     /// Windows：“已安装的应用”里的名称（注册表 Uninstall 键的 DisplayName）。
     /// 允许后面多出版本号或括号说明：`Kimi` 能匹配 `Kimi 3.2.35`，不匹配 `Kimi Code`。
+    /// 与子键名相同也算匹配，名称随系统语言变化时仍能找到。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry_display_name: Option<String>,
     /// 命令行工具：在 AIDock 的 bin 目录中能运行的命令，例如 `claude --version`。

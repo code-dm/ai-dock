@@ -236,7 +236,7 @@ impl Engine {
                 let version = self.install_msix(r, pr, url, on).await?;
                 (Some(version), Vec::new())
             }
-            (Source::Direct { .. } | Source::Api { .. }, m) => {
+            (Source::Direct { .. } | Source::Api { .. } | Source::Versioned { .. }, m) => {
                 let version = match m {
                     Method::Dmg { app, .. } | Method::Zip { app } => {
                         self.install_macapp(r, pr, app, on).await?
@@ -397,6 +397,28 @@ impl Engine {
                     url,
                 })
             }
+            Source::Versioned {
+                version_url,
+                version_pointer,
+                url,
+                x64_url,
+            } => {
+                let api = crate::env::expand_url(version_url, arch);
+                let v = self.dl.json(&api).await?;
+                let version = v
+                    .pointer(version_pointer)
+                    .and_then(|v| v.as_str())
+                    .filter(|v| msix::parse_version(v).is_some())
+                    .ok_or_else(|| EngineError::BadVersionApi("缺少版本号".into()))?;
+                let url = x64_url.as_ref().filter(|_| x64).unwrap_or(url);
+                let url = crate::env::expand_url(url, arch).replace("{version}", version);
+                Ok(Remote {
+                    etag: Some(url.clone()),
+                    sha256: pr.verify.sha256.clone(),
+                    version: Some(version.to_string()),
+                    url,
+                })
+            }
             _ => Err(EngineError::Unsupported(r.name.clone())),
         }
     }
@@ -505,7 +527,7 @@ impl Engine {
             step: Step::InstallApp,
         });
         let reboot = match &pr.method {
-            Method::Exe { silent_args } => winapp::install_exe(&file, silent_args).await?,
+            Method::Exe { silent_args, .. } => winapp::install_exe(&file, silent_args).await?,
             _ => winapp::install_msi(&file).await?,
         };
         let entry = winapp::wait_installed(name).await?;
@@ -731,7 +753,13 @@ impl Engine {
                 } => macapp::uninstall(path, bundle_id).await?,
                 ToolState::MacPkg { bundle_id, .. } => macapp::uninstall_pkg_app(bundle_id).await?,
                 ToolState::Msix { name, .. } => msix::uninstall(name).await?,
-                ToolState::WinApp { display_name, .. } => winapp::uninstall(display_name).await?,
+                ToolState::WinApp { display_name, .. } => {
+                    let args = match self.platform_recipe(r).map(|(_, pr)| &pr.method) {
+                        Some(Method::Exe { uninstall_args, .. }) => uninstall_args.as_slice(),
+                        _ => &[],
+                    };
+                    winapp::uninstall(display_name, args).await?
+                }
                 ToolState::Npm { .. } => unreachable!(),
             }
             state.tools.remove(&r.id);
@@ -1037,6 +1065,40 @@ platforms:
         ));
         assert_eq!(e.status(&r).await, ToolStatus::NotInstalled);
         assert!(!e.cache_file(&r, "msi").exists());
+    }
+
+    #[tokio::test]
+    async fn versioned_source_builds_the_url() {
+        use crate::download::test_server::{Route, start};
+        let server = start(
+            [
+                ("/ok", Route::ok(br#"{"data":{"v":"2.41.16"}}"#)),
+                ("/bad", Route::ok(br#"{"data":{"v":"../x"}}"#)),
+            ]
+            .into(),
+        );
+        let home = tempfile::tempdir().unwrap();
+        let mut e = engine(home.path(), Some(Platform::Macos));
+        let r = recipe("chatgpt");
+        let mut pr = r.platforms.macos.clone().unwrap();
+        let source = |path: &str| Source::Versioned {
+            version_url: format!("{}{path}", server.base),
+            version_pointer: "/data/v".into(),
+            url: "https://a/{version}/arm_{version}.exe".into(),
+            x64_url: Some("https://a/{version}/x64_{version}.exe".into()),
+        };
+        pr.source = source("/ok");
+        let pkg = e.resolve(&r, &pr).await.unwrap();
+        assert_eq!(pkg.url, "https://a/2.41.16/x64_2.41.16.exe");
+        assert_eq!(pkg.version.as_deref(), Some("2.41.16"));
+        e.env.host_arch = Some(Arch::Arm64);
+        let pkg = e.resolve(&r, &pr).await.unwrap();
+        assert_eq!(pkg.url, "https://a/2.41.16/arm_2.41.16.exe");
+        pr.source = source("/bad");
+        assert!(matches!(
+            e.resolve(&r, &pr).await,
+            Err(EngineError::BadVersionApi(_))
+        ));
     }
 
     #[test]

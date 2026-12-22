@@ -1,0 +1,36 @@
+name: 单个应用真机测试
+
+# 新增或修改某个桌面应用的清单后，只测这几个应用，不必跑完整 CI：
+#   gh workflow run app-test.yml -f apps="doubao" -f scope=all
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: 工具 id，多个用空格分隔
+        required: true
+      scope:
+        description: 测试范围（macOS 机器较贵）
+        type: choice
+        options: [all, macos, windows]
+        default: all
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.scope == 'all' && '["macos-latest", "windows-latest"]' || format('["{0}-latest"]', inputs.scope)) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p aidock-cli
+      - shell: bash
+        env:
+          APPS: ${{ inputs.apps }}
+        # 不加引号：按空格拆成多个参数
+        run: scripts/ci/e2e-app.sh $APPS

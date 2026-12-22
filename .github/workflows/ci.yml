@@ -237,7 +237,7 @@ jobs:
       - name: 国内桌面应用：dmg 与 zip（macOS）
         if: runner.os == 'macOS'
         run: |
-          scripts/ci/e2e-app.sh kimi workbuddy trae-cn
+          scripts/ci/e2e-app.sh kimi workbuddy trae-cn doubao
           if hdiutil info | grep -q '\.aidock'; then echo "::error::dmg 没有卸载"; exit 1; fi
           if ls -A /Applications | grep aidock; then echo "::error::留下了临时文件"; exit 1; fi
       # 现场打包一个测试用的 pkg（不签名，只测安装和卸载），再用官方 pkg 测签名校验
@@ -290,7 +290,7 @@ jobs:
       # exe 安装包每个 400 MB 以上：推送时只测一个，手动触发时全测
       - name: 国内桌面应用（exe）
         shell: bash
-        run: scripts/ci/e2e-app.sh ${{ github.event_name == 'workflow_dispatch' && 'kimi workbuddy trae-cn' || 'kimi' }}
+        run: scripts/ci/e2e-app.sh ${{ github.event_name == 'workflow_dispatch' && 'kimi workbuddy trae-cn doubao' || 'kimi' }}
       - name: msi 安装、卸载与签名者不符时拒绝
         shell: bash
         run: |

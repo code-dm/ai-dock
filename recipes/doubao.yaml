@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=../schemas/recipe.schema.json
+# 以下信息读自官方安装包，并在真机上验证（2026-12-22）。
+# 官网接口只给最新版本号（newest_version），下载地址按官方 CDN 的固定规则拼成；
+# Windows 的地址和静默参数与微软 winget 官方库里的 ByteDance.Doubao 一致。
+id: doubao
+name: 豆包
+description: 字节跳动推出的 AI 助手，可以聊天、写作、翻译、总结网页
+category: chat
+homepage: https://www.doubao.com
+platforms:
+  macos:
+    source:
+      type: versioned
+      version_url: https://www.doubao.com/samantha/desktop/get_latest_version?platform=mac
+      version_pointer: /data/newest_version
+      url: https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao_pc/{version}/Doubao_universal_{version}.dmg
+    method: { type: dmg, app: Doubao.app }
+    min_os: "12.0"
+    verify:
+      apple_team_id: 96L78H6LMH
+    detect:
+      bundle_id: com.bot.pc.doubao
+  windows:
+    source:
+      type: versioned
+      version_url: https://www.doubao.com/samantha/desktop/get_latest_version?platform=windows
+      version_pointer: /data/newest_version
+      url: https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao_pc/{version}/Doubao_Arm64_installer_{version}.exe
+      x64_url: https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao_pc/{version}/Doubao_installer_{version}.exe
+    method:
+      type: exe
+      silent_args: ["--command=quiet_install"]
+      uninstall_args: ["--command=quiet_uninstall"]
+    min_os: "10.0"
+    verify:
+      authenticode:
+        subject_contains: O=北京春田知韵科技有限公司
+    detect:
+      registry_display_name: Doubao

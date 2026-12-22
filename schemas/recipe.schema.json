@@ -130,7 +130,7 @@
           ]
         },
         "registry_display_name": {
-          "description": "Windows：“已安装的应用”里的名称（注册表 Uninstall 键的 DisplayName）。\n允许后面多出版本号或括号说明：`Kimi` 能匹配 `Kimi 3.2.35`，不匹配 `Kimi Code`。",
+          "description": "Windows：“已安装的应用”里的名称（注册表 Uninstall 键的 DisplayName）。\n允许后面多出版本号或括号说明：`Kimi` 能匹配 `Kimi 3.2.35`，不匹配 `Kimi Code`。\n与子键名相同也算匹配，名称随系统语言变化时仍能找到。",
           "type": [
             "string",
             "null"
@@ -215,6 +215,13 @@
             "type": {
               "type": "string",
               "const": "exe"
+            },
+            "uninstall_args": {
+              "description": "静默卸载参数。只在应用没有登记静默卸载命令（QuietUninstallString）时需要。",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false,
@@ -456,6 +463,41 @@
             "type",
             "url",
             "url_pointer"
+          ]
+        },
+        {
+          "description": "厂商的版本接口只给出版本号，下载地址按固定规则拼成。\n下载地址中的 `{version}` 会替换为接口返回的版本号。",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "versioned"
+            },
+            "url": {
+              "type": "string"
+            },
+            "version_pointer": {
+              "description": "版本号在 JSON 中的位置（JSON Pointer）。",
+              "type": "string"
+            },
+            "version_url": {
+              "description": "版本接口（返回 JSON）。",
+              "type": "string"
+            },
+            "x64_url": {
+              "description": "x64（Intel）专用链接；不填则都用 `url`。",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "version_url",
+            "version_pointer",
+            "url"
           ]
         },
         {

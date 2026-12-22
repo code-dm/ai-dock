@@ -114,7 +114,8 @@ pub fn find(want: &str) -> Option<Entry> {
             };
             let n = |name: &str| k.get_value::<u32, _>(name).unwrap_or(0);
             let display_name = s("DisplayName")?;
-            (matches_name(&display_name, want) && n("SystemComponent") != 1).then(|| Entry {
+            let same = matches_name(&display_name, want) || key.eq_ignore_ascii_case(want);
+            (same && n("SystemComponent") != 1).then(|| Entry {
                 key,
                 display_name,
                 version: s("DisplayVersion"),
@@ -184,7 +185,9 @@ pub async fn ensure_not_running(entry: &Entry) -> Result<(), WinAppError> {
 }
 
 /// 运行应用自带的卸载程序。应用已经不在时视为成功。
-pub async fn uninstall(name: &str) -> Result<(), WinAppError> {
+///
+/// `silent_args` 只在应用没有登记静默卸载命令时使用。
+pub async fn uninstall(name: &str, silent_args: &[String]) -> Result<(), WinAppError> {
     let Some(entry) = find(name) else {
         return Ok(());
     };
@@ -192,11 +195,7 @@ pub async fn uninstall(name: &str) -> Result<(), WinAppError> {
     let code = if entry.msi && is_product_code(&entry.key) {
         msiexec(&format!("/x {}", entry.key)).await?
     } else {
-        let (exe, args) = entry
-            .quiet_uninstall
-            .as_deref()
-            .or(entry.uninstall.as_deref())
-            .and_then(split_command)
+        let (exe, args) = uninstall_command(&entry, silent_args)
             .ok_or_else(|| WinAppError::NoUninstaller(entry.display_name.clone()))?;
         run(&exe, &args).await?
     };
@@ -206,6 +205,20 @@ pub async fn uninstall(name: &str) -> Result<(), WinAppError> {
     } else {
         Err(WinAppError::StillInstalled(entry.display_name))
     }
+}
+
+fn uninstall_command(entry: &Entry, silent_args: &[String]) -> Option<(PathBuf, String)> {
+    if let Some(quiet) = &entry.quiet_uninstall {
+        return split_command(quiet);
+    }
+    let (exe, mut args) = split_command(entry.uninstall.as_deref()?)?;
+    for a in silent_args {
+        if !args.is_empty() {
+            args.push(' ');
+        }
+        args.push_str(&quote_arg(a));
+    }
+    Some((exe, args))
 }
 
 async fn settle(mut done: impl FnMut() -> bool) -> bool {
@@ -354,6 +367,20 @@ mod tests {
         assert_eq!(t("rundll32 foo"), None);
         assert_eq!(t("\"\" /S"), None);
         assert_eq!(t(""), None);
+    }
+
+    #[test]
+    fn prefers_the_registered_quiet_command() {
+        let mut e = Entry {
+            uninstall: Some(r#""C:\D\uninstall.exe" /x"#.into()),
+            ..Entry::default()
+        };
+        let extra = ["--command=quiet_uninstall".to_string()];
+        let args = |e: &Entry| uninstall_command(e, &extra).unwrap().1;
+        assert_eq!(args(&e), "/x --command=quiet_uninstall");
+        e.quiet_uninstall = Some(r#""C:\D\uninstall.exe" /S"#.into());
+        assert_eq!(args(&e), "/S");
+        assert!(uninstall_command(&Entry::default(), &extra).is_none());
     }
 
     #[test]

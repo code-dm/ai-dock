@@ -113,7 +113,7 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
 
     // 来源与安装方式匹配
     let pairing_ok = match (&pr.source, &pr.method) {
-        (Source::Direct { .. } | Source::Api { .. }, m) => {
+        (Source::Direct { .. } | Source::Api { .. } | Source::Versioned { .. }, m) => {
             m.installs_binary() && !matches!(m, Method::Script)
         }
         (Source::MsStore { .. }, Method::Msix) => true,
@@ -154,6 +154,36 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
             ] {
                 if p.is_some_and(|p| !p.starts_with('/')) {
                     out.push((path, "应为 `/data/url` 这样的 JSON Pointer".into()));
+                }
+            }
+        }
+        Source::Versioned {
+            version_url,
+            version_pointer,
+            url,
+            x64_url,
+        } => {
+            if let Err(m) = check_url(version_url, true) {
+                out.push(("source.version_url", m));
+            }
+            if !version_pointer.starts_with('/') {
+                out.push((
+                    "source.version_pointer",
+                    "应为 `/data/version` 这样的 JSON Pointer".into(),
+                ));
+            }
+            for (path, u) in [
+                ("source.url", Some(url)),
+                ("source.x64_url", x64_url.as_ref()),
+            ] {
+                let Some(u) = u else { continue };
+                // 版本号只能出现在路径里，不能影响访问哪个网站
+                if let Err(m) = check_url(&u.replace("{version}", "1.0"), true) {
+                    out.push((path, m));
+                } else if !u.contains("{version}")
+                    || u.split('/').nth(2).is_some_and(|h| h.contains('{'))
+                {
+                    out.push((path, "路径中应包含 `{version}`".into()));
                 }
             }
         }
@@ -271,10 +301,19 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
     {
         out.push(("method.folder", "应为安装包内的相对路径".into()));
     }
-    if let Method::Exe { silent_args } = &pr.method
-        && silent_args.iter().any(|a| a.is_empty() || a.contains('"'))
+    if let Method::Exe {
+        silent_args,
+        uninstall_args,
+    } = &pr.method
     {
-        out.push(("method.silent_args", "参数不能为空，也不能包含引号".into()));
+        for (path, args) in [
+            ("method.silent_args", silent_args),
+            ("method.uninstall_args", uninstall_args),
+        ] {
+            if args.iter().any(|a| a.is_empty() || a.contains('"')) {
+                out.push((path, "参数不能为空，也不能包含引号".into()));
+            }
+        }
     }
     if matches!(pr.method, Method::Exe { .. } | Method::Msi) {
         if v.authenticode.is_none() {
@@ -474,6 +513,17 @@ platforms:
             let err = parse_yaml(&good.replace(from, to)).unwrap_err().to_string();
             assert!(err.contains(&format!("platforms.{field}")), "{to}: {err}");
         }
+        let versioned = include_str!("../../../recipes/doubao.yaml");
+        parse_yaml(versioned).unwrap();
+        for (from, to) in [
+            ("Doubao_universal_{version}.dmg", "a.dmg"),
+            ("https://lf-flow-web-cdn", "https://{version}.lf"),
+        ] {
+            let text = versioned.replace("doubao_pc/{version}/", "doubao_pc/");
+            let err = parse_yaml(&text.replace(from, to)).unwrap_err().to_string();
+            assert!(err.contains("platforms.macos.source.url"), "{to}: {err}");
+        }
+
         let api = include_str!("../../../recipes/workbuddy.yaml");
         parse_yaml(api).unwrap();
         let err = parse_yaml(&api.replace("url_pointer: /url", "url_pointer: url"));
