@@ -625,6 +625,7 @@ mod tests {
         assert_eq!(s.load_at(NOW).unwrap().version, 10);
     }
 
+    #[cfg(unix)]
     fn tool(id: &str) -> (String, ToolState) {
         let t = ToolState::Npm {
             package: format!("@x/{id}"),
