@@ -130,7 +130,7 @@
           ]
         },
         "registry_display_name": {
-          "description": "Windows：注册表 Uninstall 键中的 DisplayName（前缀匹配）。",
+          "description": "Windows：“已安装的应用”里的名称（注册表 Uninstall 键的 DisplayName）。\n允许后面多出版本号或括号说明：`Kimi` 能匹配 `Kimi 3.2.35`，不匹配 `Kimi Code`。",
           "type": [
             "string",
             "null"
@@ -149,6 +149,13 @@
             "app": {
               "description": "dmg 内的应用名，例如 `ChatGPT.app`。",
               "type": "string"
+            },
+            "folder": {
+              "description": "应用不在 dmg 根目录时，它所在的目录。例如 Kimi 的 dmg 里是一个安装器，\n真正的应用在 `Kimi Installer.app/Contents/Helpers`。",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "type": {
               "type": "string",
@@ -180,7 +187,7 @@
           ]
         },
         {
-          "description": "macOS：`installer -pkg`（需要提权）。",
+          "description": "macOS：系统安装器安装 pkg（会弹出系统的管理员授权窗口）。",
           "type": "object",
           "properties": {
             "type": {
@@ -216,7 +223,7 @@
           ]
         },
         {
-          "description": "Windows：`msiexec /i`。",
+          "description": "Windows：`msiexec /i`，只显示进度条。",
           "type": "object",
           "properties": {
             "type": {
@@ -337,6 +344,13 @@
         "verify": {
           "$ref": "#/$defs/Verify",
           "default": {}
+        },
+        "x64_min_os": {
+          "description": "x64（Intel）的最低系统版本，与 `min_os` 不同时填写。",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -398,6 +412,50 @@
           "required": [
             "type",
             "url"
+          ]
+        },
+        {
+          "description": "厂商官方的版本接口（返回 JSON），从中取出最新安装包的地址。\n用于下载链接带版本号、没有固定 latest 链接的工具。",
+          "type": "object",
+          "properties": {
+            "sha256_pointer": {
+              "description": "安装包 SHA-256 的位置，用来发现下载损坏；是否可信仍以厂商签名为准。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "api"
+            },
+            "url": {
+              "type": "string"
+            },
+            "url_pointer": {
+              "description": "下载地址在 JSON 中的位置（JSON Pointer），例如 `/data/url`。",
+              "type": "string"
+            },
+            "version_pointer": {
+              "description": "版本号的位置。填写后，已安装的版本不低于它时不会重新下载。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x64_url_pointer": {
+              "description": "x64（Intel）的下载地址位置；不填则都用 `url_pointer`。",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "url",
+            "url_pointer"
           ]
         },
         {

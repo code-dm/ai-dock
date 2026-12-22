@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../schemas/recipe.schema.json
+# 以下信息读自官方安装包，并在真机上验证（2026-12-22）。版本接口是官方客户端和官网使用的接口，
+# download/0 是国内 CDN（region: cn）。这是国内版；国际版 TRAE 是另一个应用，签名者也不同。
+id: trae-cn
+name: TRAE CN
+description: 字节跳动推出的 AI 编程工具（国内版），用对话就能写代码、做应用
+category: coding
+homepage: https://www.trae.cn
+platforms:
+  macos:
+    source:
+      type: api
+      url: https://api.trae.cn/icube/api/v1/native/version/trae/cn/latest
+      url_pointer: /data/manifest/darwin/download/0/apple
+      x64_url_pointer: /data/manifest/darwin/download/0/intel
+      version_pointer: /data/manifest/darwin/versions/0/version
+    method: { type: dmg, app: Trae CN.app }
+    min_os: "12.0"
+    verify:
+      apple_team_id: CG2SCM6AV5
+    detect:
+      bundle_id: cn.trae.app
+  windows:
+    source:
+      type: api
+      url: https://api.trae.cn/icube/api/v1/native/version/trae/cn/latest
+      url_pointer: /data/manifest/win32/download/0/x64
+      version_pointer: /data/manifest/win32/versions/0/version
+    # Inno Setup；!runcode 表示装完不自动启动
+    method:
+      type: exe
+      silent_args: ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MERGETASKS=!runcode"]
+    min_os: "10.0"
+    verify:
+      authenticode:
+        subject_contains: O=北京春田知韵科技有限公司
+    detect:
+      registry_display_name: TRAE CN

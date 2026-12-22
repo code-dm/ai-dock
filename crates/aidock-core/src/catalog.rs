@@ -194,12 +194,14 @@ mod tests {
             notes: None,
             platforms: Platforms {
                 macos: Some(PlatformRecipe {
+                    x64_min_os: None,
                     source: Source::Direct {
                         url: "https://example.com/Demo.dmg".into(),
                         x64_url: None,
                     },
                     method: Method::Dmg {
                         app: "Demo.app".into(),
+                        folder: None,
                     },
                     min_os: None,
                     depends: vec![],

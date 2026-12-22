@@ -100,6 +100,9 @@ pub struct PlatformRecipe {
     /// 最低系统版本，例如 `13.0`、`10.0.19041`。下载前检查，避免白下载几百 MB。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_os: Option<String>,
+    /// x64（Intel）的最低系统版本，与 `min_os` 不同时填写。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x64_min_os: Option<String>,
     /// 该平台上依赖的运行时或工具（目前支持 `node`、`git`），由 AIDock 先行安装。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends: Vec<Dependency>,
@@ -119,6 +122,22 @@ pub enum Source {
         /// 不填则都用 `url`。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x64_url: Option<String>,
+    },
+    /// 厂商官方的版本接口（返回 JSON），从中取出最新安装包的地址。
+    /// 用于下载链接带版本号、没有固定 latest 链接的工具。
+    Api {
+        url: String,
+        /// 下载地址在 JSON 中的位置（JSON Pointer），例如 `/data/url`。
+        url_pointer: String,
+        /// x64（Intel）的下载地址位置；不填则都用 `url_pointer`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x64_url_pointer: Option<String>,
+        /// 版本号的位置。填写后，已安装的版本不低于它时不会重新下载。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version_pointer: Option<String>,
+        /// 安装包 SHA-256 的位置，用来发现下载损坏；是否可信仍以厂商签名为准。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256_pointer: Option<String>,
     },
     /// 微软商店：通过 displaycatalog + SFS 接口获取官方 MSIX；
     /// 若提供 `fallback_direct`，会与厂商 CDN 比较版本取较新者。
@@ -147,10 +166,14 @@ pub enum Method {
     Dmg {
         /// dmg 内的应用名，例如 `ChatGPT.app`。
         app: String,
+        /// 应用不在 dmg 根目录时，它所在的目录。例如 Kimi 的 dmg 里是一个安装器，
+        /// 真正的应用在 `Kimi Installer.app/Contents/Helpers`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
     },
     /// macOS：解压 zip 并拷贝其中的 `.app`。
     Zip { app: String },
-    /// macOS：`installer -pkg`（需要提权）。
+    /// macOS：系统安装器安装 pkg（会弹出系统的管理员授权窗口）。
     Pkg,
     /// Windows：运行 exe 安装程序。
     Exe {
@@ -158,7 +181,7 @@ pub enum Method {
         #[serde(default)]
         silent_args: Vec<String>,
     },
-    /// Windows：`msiexec /i`。
+    /// Windows：`msiexec /i`，只显示进度条。
     Msi,
     /// Windows：`Add-AppxPackage`，按当前用户安装。
     Msix,
@@ -244,7 +267,8 @@ pub struct Detect {
     /// Windows：`Get-AppxPackage` 的包名。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appx_name: Option<String>,
-    /// Windows：注册表 Uninstall 键中的 DisplayName（前缀匹配）。
+    /// Windows：“已安装的应用”里的名称（注册表 Uninstall 键的 DisplayName）。
+    /// 允许后面多出版本号或括号说明：`Kimi` 能匹配 `Kimi 3.2.35`，不匹配 `Kimi Code`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry_display_name: Option<String>,
     /// 命令行工具：在 AIDock 的 bin 目录中能运行的命令，例如 `claude --version`。

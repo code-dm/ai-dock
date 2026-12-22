@@ -27,6 +27,8 @@ pub enum DownloadError {
     NoUrl,
     #[error("下载失败，已尝试所有地址：\n{0}")]
     AllFailed(String),
+    #[error("查询最新版本失败，请检查网络后重试：{0}")]
+    VersionApi(String),
     #[error("读写下载文件失败：{0}")]
     Io(#[from] io::Error),
 }
@@ -83,14 +85,50 @@ impl Downloader {
 
     /// 查询文件当前的 ETag（没有时用 Last-Modified），用来判断文件是否有更新。
     pub async fn etag(&self, url: &str) -> Option<String> {
-        let send = self.client.head(url).send();
-        let r = tokio::time::timeout(Duration::from_secs(20), send)
-            .await
-            .ok()?
-            .ok()?;
-        r.status()
-            .is_success()
-            .then(|| strong_validator(r.headers()))?
+        // 有的下载接口不支持 HEAD（例如 Kimi 返回 405），改用只取 1 个字节的 GET
+        let get = self.client.get(url).header(RANGE, "bytes=0-0");
+        for req in [self.client.head(url), get] {
+            let r = tokio::time::timeout(Duration::from_secs(20), req.send())
+                .await
+                .ok()?
+                .ok()?;
+            if r.status().is_success() {
+                return strong_validator(r.headers());
+            }
+        }
+        None
+    }
+
+    /// 读取厂商版本接口返回的 JSON。
+    pub async fn json(&self, url: &str) -> Result<serde_json::Value, DownloadError> {
+        const MAX: usize = 4 * 1024 * 1024;
+        let once = async || -> Result<serde_json::Value, String> {
+            let r = self.client.get(url).send().await;
+            let r = r
+                .and_then(reqwest::Response::error_for_status)
+                .map_err(|e| e.without_url().to_string())?;
+            let mut body = Vec::new();
+            let mut stream = r.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                body.extend_from_slice(&chunk.map_err(|e| e.without_url().to_string())?);
+                if body.len() > MAX {
+                    return Err("内容过大".into());
+                }
+            }
+            serde_json::from_slice(&body).map_err(|e| format!("不是有效的 JSON：{e}"))
+        };
+        let mut last = String::new();
+        for i in 0..ATTEMPTS_PER_URL {
+            if i > 0 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            match tokio::time::timeout(Duration::from_secs(20), once()).await {
+                Ok(Ok(v)) => return Ok(v),
+                Ok(Err(e)) => last = e,
+                Err(_) => last = "连接超时".into(),
+            }
+        }
+        Err(DownloadError::VersionApi(last))
     }
 
     /// 依次尝试 `urls`，下载到 `dest`，返回文件的 SHA-256（小写十六进制）。

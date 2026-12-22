@@ -1,4 +1,5 @@
-//! macOS 应用：挂载 dmg，校验 Apple 签名、公证与 bundle id，拷贝到“应用程序”，检测与卸载。
+//! macOS 应用：打开 dmg 或 zip，校验 Apple 签名、公证与 bundle id，拷贝到“应用程序”，检测与卸载；
+//! 以及用系统安装器安装 pkg。
 
 use std::ffi::OsStr;
 use std::io;
@@ -16,6 +17,12 @@ pub enum MacAppError {
     BadSignature(String),
     #[error("安装包内容与预期不符，已停止安装：{0}")]
     WrongPackage(String),
+    #[error("系统版本过低：需要 macOS {need} 或更高版本，当前是 {have}")]
+    OsTooOld { need: String, have: String },
+    #[error("没有获得管理员授权，已取消")]
+    Cancelled,
+    #[error("安装程序已运行，但没有找到 {0}。请重试或联系客服")]
+    NotDetected(String),
     #[error("{0} 正在运行，请先退出它再重试")]
     Running(String),
     #[error("{0} 是另一个开发者的应用，为避免覆盖，已停止安装")]
@@ -100,6 +107,55 @@ async fn run(cmd: &str, args: &[&OsStr], timeout: Duration) -> Result<String, Ma
     }
 }
 
+/// 打开的安装包（挂载的 dmg，或解压后的 zip），离开作用域时自动清理。
+pub enum Package {
+    Dmg(Mounted),
+    Zip(Unzipped),
+}
+
+impl Package {
+    /// 安装包内的路径。
+    pub fn path(&self, rel: &str) -> PathBuf {
+        match self {
+            Package::Dmg(m) => m.point.join(rel),
+            Package::Zip(z) => z.dir.join(rel),
+        }
+    }
+}
+
+pub struct Unzipped {
+    dir: PathBuf,
+}
+
+impl Unzipped {
+    pub async fn extract(zip: &Path, dir: &Path) -> Result<Unzipped, MacAppError> {
+        let mount = |e: io::Error| MacAppError::Mount(e.to_string());
+        crate::archive::check_zip_names(zip).map_err(mount)?;
+        remove_dir(dir)?;
+        std::fs::create_dir_all(dir)?;
+        let out = Unzipped {
+            dir: dir.to_path_buf(),
+        };
+        // 用系统的 ditto 解压：保留软链接、权限和扩展属性，否则签名会失效
+        let args = [
+            OsStr::new("-x"),
+            OsStr::new("-k"),
+            zip.as_os_str(),
+            dir.as_os_str(),
+        ];
+        run("/usr/bin/ditto", &args, Duration::from_secs(20 * 60))
+            .await
+            .map_err(|e| MacAppError::Mount(e.to_string()))?;
+        Ok(out)
+    }
+}
+
+impl Drop for Unzipped {
+    fn drop(&mut self) {
+        let _ = remove_dir(&self.dir);
+    }
+}
+
 /// 已挂载的 dmg，离开作用域时自动卸载。
 pub struct Mounted {
     point: PathBuf,
@@ -125,10 +181,6 @@ impl Mounted {
             .await
             .map_err(|e| MacAppError::Mount(e.to_string()))?;
         Ok(mounted)
-    }
-
-    pub fn app(&self, name: &str) -> PathBuf {
-        self.point.join(name)
     }
 }
 
@@ -192,6 +244,91 @@ pub async fn verify_signature(app: &Path, team_id: &str) -> Result<(), MacAppErr
         .await
         .map(drop)
         .map_err(bad)
+}
+
+/// 校验 pkg 的安装包签名（Developer ID Installer）、开发者团队和 Apple 公证。
+pub async fn verify_pkg(pkg: &Path, team_id: &str) -> Result<(), MacAppError> {
+    let bad = |e: MacAppError| MacAppError::BadSignature(e.to_string());
+    let args = [OsStr::new("--check-signature"), pkg.as_os_str()];
+    let text = run("/usr/sbin/pkgutil", &args, Duration::from_secs(5 * 60))
+        .await
+        .map_err(bad)?;
+    if !pkg_signed_by(&text, team_id) {
+        return Err(MacAppError::BadSignature(format!(
+            "签名者不是预期的开发者 {team_id}"
+        )));
+    }
+    let args: Vec<&OsStr> = ["--assess", "--type", "install"]
+        .iter()
+        .map(OsStr::new)
+        .chain([pkg.as_os_str()])
+        .collect();
+    run("/usr/sbin/spctl", &args, Duration::from_secs(5 * 60))
+        .await
+        .map(drop)
+        .map_err(bad)
+}
+
+/// `pkgutil --check-signature` 的输出中，第一张证书必须是该团队的 Developer ID Installer。
+fn pkg_signed_by(text: &str, team_id: &str) -> bool {
+    let first = text.lines().map(str::trim).find(|l| l.starts_with("1. "));
+    text.contains("signed by a developer certificate issued by Apple for distribution")
+        && first.is_some_and(|l| {
+            l.starts_with("1. Developer ID Installer: ") && l.ends_with(&format!("({team_id})"))
+        })
+}
+
+/// 用系统安装器安装已校验的 pkg，系统会弹出管理员授权窗口。
+pub async fn install_pkg(pkg: &Path) -> Result<(), MacAppError> {
+    if is_root().await {
+        let args: Vec<&OsStr> = vec![
+            OsStr::new("-pkg"),
+            pkg.as_os_str(),
+            OsStr::new("-target"),
+            OsStr::new("/"),
+        ];
+        return run("/usr/sbin/installer", &args, Duration::from_secs(30 * 60))
+            .await
+            .map(drop);
+    }
+    run_as_admin("/usr/sbin/installer -target / -pkg", pkg).await
+}
+
+async fn is_root() -> bool {
+    run("/usr/bin/id", &[OsStr::new("-u")], Duration::from_secs(10))
+        .await
+        .is_ok_and(|s| s.trim() == "0")
+}
+
+/// 以管理员身份运行 `<固定命令> <路径>`。路径作为参数传入并由 AppleScript 转义，不拼进脚本。
+async fn run_as_admin(command: &'static str, path: &Path) -> Result<(), MacAppError> {
+    let script = format!(
+        "do shell script \"{command} \" & quoted form of (item 1 of argv) \
+         with prompt \"AIDock 需要管理员权限才能继续\" with administrator privileges"
+    );
+    let args = ["-e", "on run argv", "-e", &script, "-e", "end run"].map(OsStr::new);
+    let args: Vec<&OsStr> = args.into_iter().chain([path.as_os_str()]).collect();
+    run("/usr/bin/osascript", &args, Duration::from_secs(30 * 60))
+        .await
+        .map(drop)
+        .map_err(|e| match e {
+            // userCanceledErr
+            MacAppError::Command { detail, .. } if detail.contains("(-128)") => {
+                MacAppError::Cancelled
+            }
+            e => e,
+        })
+}
+
+/// 删除 pkg 安装的应用。文件通常属于 root，权限不够时弹出管理员授权窗口。
+pub async fn uninstall_pkg_app(bundle_id: &str) -> Result<(), MacAppError> {
+    let Some(app) = find_app(&app_dirs(), bundle_id) else {
+        return Ok(());
+    };
+    match uninstall(&app.path, bundle_id).await {
+        Err(MacAppError::Permission(_)) => run_as_admin("/bin/rm -rf", &app.path).await,
+        r => r,
+    }
 }
 
 /// 应用是否正在运行。
@@ -422,5 +559,42 @@ mod tests {
         ensure_not_running(Path::new("/Applications/NoSuch.app"))
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn pkg_signer_must_be_the_expected_team() {
+        // 摘自 pkgutil --check-signature 的真实输出
+        let text = "Package \"office.pkg\":\n   Status: signed by a developer certificate issued by Apple for distribution\n   Certificate Chain:\n    1. Developer ID Installer: Beijing Moonshot Technology Co., Ltd (2J9472RW75)\n       Expires: 2031-09-10\n    2. Developer ID Certification Authority\n";
+        assert!(pkg_signed_by(text, "2J9472RW75"));
+        assert!(!pkg_signed_by(text, "AAAAAAAAAA"));
+        assert!(!pkg_signed_by(
+            &text.replace("Developer ID Installer", "Mac Developer"),
+            "2J9472RW75"
+        ));
+        assert!(!pkg_signed_by("Status: no signature", "2J9472RW75"));
+    }
+
+    /// 只在 CI 的 macOS 上以 root 运行：安装现场打包的 pkg，再校验一个真实的官方 pkg。
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore]
+    async fn real_pkg() {
+        let var = |k: &str| PathBuf::from(std::env::var(k).unwrap());
+        let id = "cn.aidock.pkgtest";
+        assert!(find_app(&app_dirs(), id).is_none());
+        // 未签名的包必须被拒绝
+        assert!(
+            verify_pkg(&var("AIDOCK_TEST_PKG"), "2J9472RW75")
+                .await
+                .is_err()
+        );
+        install_pkg(&var("AIDOCK_TEST_PKG")).await.unwrap();
+        assert_eq!(find_app(&app_dirs(), id).unwrap().version, "1.2.3");
+        uninstall_pkg_app(id).await.unwrap();
+        assert!(find_app(&app_dirs(), id).is_none());
+
+        let signed = var("AIDOCK_TEST_SIGNED_PKG");
+        verify_pkg(&signed, "2J9472RW75").await.unwrap();
+        assert!(verify_pkg(&signed, "2DC432GLL2").await.is_err());
     }
 }

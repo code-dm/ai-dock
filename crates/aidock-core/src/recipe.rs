@@ -113,7 +113,9 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
 
     // 来源与安装方式匹配
     let pairing_ok = match (&pr.source, &pr.method) {
-        (Source::Direct { .. }, m) => m.installs_binary() && !matches!(m, Method::Script),
+        (Source::Direct { .. } | Source::Api { .. }, m) => {
+            m.installs_binary() && !matches!(m, Method::Script)
+        }
         (Source::MsStore { .. }, Method::Msix) => true,
         (Source::Npm { .. }, Method::Npm) => true,
         (Source::Script { .. }, Method::Script) => true,
@@ -132,6 +134,27 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
             }
             if let Some(Err(m)) = x64_url.as_ref().map(|u| check_url(u, true)) {
                 out.push(("source.x64_url", m));
+            }
+        }
+        Source::Api {
+            url,
+            url_pointer,
+            x64_url_pointer,
+            version_pointer,
+            sha256_pointer,
+        } => {
+            if let Err(m) = check_url(url, true) {
+                out.push(("source.url", m));
+            }
+            for (path, p) in [
+                ("source.url_pointer", Some(url_pointer)),
+                ("source.x64_url_pointer", x64_url_pointer.as_ref()),
+                ("source.version_pointer", version_pointer.as_ref()),
+                ("source.sha256_pointer", sha256_pointer.as_ref()),
+            ] {
+                if p.is_some_and(|p| !p.starts_with('/')) {
+                    out.push((path, "应为 `/data/url` 这样的 JSON Pointer".into()));
+                }
             }
         }
         Source::Script { url } | Source::Web { url } => {
@@ -234,10 +257,43 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
         _ => {}
     }
 
-    if let Method::Dmg { app } | Method::Zip { app } = &pr.method {
-        if !app.ends_with(".app") || app.starts_with('.') || app.contains(['/', '\\', ':']) {
-            out.push(("method.app", "应为 `名称.app`，不能包含路径".into()));
+    if let Method::Dmg { app, .. } | Method::Zip { app } = &pr.method
+        && (!app.ends_with(".app") || app.starts_with('.') || app.contains(['/', '\\', ':']))
+    {
+        out.push(("method.app", "应为 `名称.app`，不能包含路径".into()));
+    }
+    if let Method::Dmg {
+        folder: Some(f), ..
+    } = &pr.method
+        && (f.contains(['\\', ':'])
+            || f.split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == ".."))
+    {
+        out.push(("method.folder", "应为安装包内的相对路径".into()));
+    }
+    if let Method::Exe { silent_args } = &pr.method
+        && silent_args.iter().any(|a| a.is_empty() || a.contains('"'))
+    {
+        out.push(("method.silent_args", "参数不能为空，也不能包含引号".into()));
+    }
+    if matches!(pr.method, Method::Exe { .. } | Method::Msi) {
+        if v.authenticode.is_none() {
+            out.push((
+                "verify.authenticode",
+                "exe / msi 必须校验 Authenticode 签名".into(),
+            ));
         }
+        if pr.detect.registry_display_name.is_none() {
+            out.push((
+                "detect.registry_display_name",
+                "exe / msi 必须提供“已安装的应用”中的名称".into(),
+            ));
+        }
+    }
+    if matches!(
+        pr.method,
+        Method::Dmg { .. } | Method::Zip { .. } | Method::Pkg
+    ) {
         if v.apple_team_id.is_none() {
             out.push((
                 "verify.apple_team_id",
@@ -248,12 +304,12 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
             out.push(("detect.bundle_id", "macOS 应用必须提供 bundle_id".into()));
         }
     }
-    if pr
-        .min_os
-        .as_deref()
-        .is_some_and(|v| crate::msix::parse_version(v).is_none())
-    {
-        out.push(("min_os", "应为 13.0 这样的版本号".into()));
+    for (path, v) in [("min_os", &pr.min_os), ("x64_min_os", &pr.x64_min_os)] {
+        if v.as_deref()
+            .is_some_and(|v| crate::msix::parse_version(v).is_none())
+        {
+            out.push((path, "应为 13.0 这样的版本号".into()));
+        }
     }
 
     // 安装检测
@@ -390,6 +446,38 @@ platforms:
                 "{to}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn exe_requires_signature_name_and_safe_args() {
+        let good = include_str!("../../../recipes/kimi.yaml");
+        parse_yaml(good).unwrap();
+        for (from, to, field) in [
+            (
+                "silent_args: [\"/S\"]",
+                "silent_args: ['\"']",
+                "windows.method.silent_args",
+            ),
+            (
+                "registry_display_name: Kimi",
+                "path: C:/Kimi",
+                "windows.detect.registry_display_name",
+            ),
+            (
+                "folder: Kimi Installer.app/Contents/Helpers",
+                "folder: ../Helpers",
+                "macos.method.folder",
+            ),
+            ("x64_min_os: \"15.0\"", "x64_min_os: x", "macos.x64_min_os"),
+        ] {
+            assert!(good.contains(from), "{from}");
+            let err = parse_yaml(&good.replace(from, to)).unwrap_err().to_string();
+            assert!(err.contains(&format!("platforms.{field}")), "{to}: {err}");
+        }
+        let api = include_str!("../../../recipes/workbuddy.yaml");
+        parse_yaml(api).unwrap();
+        let err = parse_yaml(&api.replace("url_pointer: /url", "url_pointer: url"));
+        assert!(err.unwrap_err().to_string().contains("source.url_pointer"));
     }
 
     #[test]

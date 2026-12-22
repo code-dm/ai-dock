@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../schemas/recipe.schema.json
+# 以下信息读自官方安装包，并在真机上验证（2026-12-22）。版本接口就是官网 https://www.workbuddy.cn 下载按钮用的接口。
+# Windows 版静默安装后会自动启动，卸载前要先退出。
+id: workbuddy
+name: WorkBuddy
+description: 腾讯推出的办公智能体，能处理文档、表格和日常办公任务
+category: office
+homepage: https://www.workbuddy.cn
+platforms:
+  macos:
+    source:
+      type: api
+      url: https://www.workbuddy.cn/v2/update?platform=workbuddy-darwin-{arch}
+      url_pointer: /url
+      version_pointer: /version
+      sha256_pointer: /sha256hash
+    method: { type: zip, app: WorkBuddy.app }
+    min_os: "11.0"
+    verify:
+      apple_team_id: FN2V63AD2J
+    detect:
+      bundle_id: com.tencent.workbuddy.mac
+  windows:
+    source:
+      type: api
+      url: https://www.workbuddy.cn/v2/update?platform=workbuddy-win32-x64-user
+      url_pointer: /url
+      version_pointer: /version
+      sha256_pointer: /sha256hash
+    method: { type: exe, silent_args: ["/S"] }
+    min_os: "10.0"
+    verify:
+      authenticode:
+        subject_contains: O=Tencent Technology (Shenzhen) Company Limited
+    detect:
+      registry_display_name: WorkBuddy

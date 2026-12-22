@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../schemas/recipe.schema.json
+# 以下信息读自官方安装包，并在真机上验证（2026-12-22）。下载地址来自 https://www.kimi.com/products/download
+# macOS 的 dmg 里是一个安装器，真正的应用在它的 Contents/Helpers 里，自带完整签名和公证，直接取出安装。
+id: kimi
+name: Kimi
+description: 月之暗面推出的 AI 助手，擅长阅读长文档、搜索和写作
+category: chat
+homepage: https://www.kimi.com
+platforms:
+  macos:
+    source:
+      type: direct
+      url: https://appsupport.moonshot.cn/api/app/pkg/latest/macos/download
+      x64_url: https://appsupport.moonshot.cn/api/app/pkg/latest/macos_x64/download
+    method:
+      type: dmg
+      app: Kimi.app
+      folder: Kimi Installer.app/Contents/Helpers
+    min_os: "12.0"
+    x64_min_os: "15.0"
+    verify:
+      apple_team_id: 2J9472RW75
+    detect:
+      bundle_id: com.moonshot.kimichat
+  windows:
+    source:
+      type: direct
+      url: https://appsupport.moonshot.cn/api/app/pkg/latest/windows/download
+    method: { type: exe, silent_args: ["/S"] }
+    min_os: "10.0"
+    verify:
+      authenticode:
+        subject_contains: O=北京月之暗面科技有限公司
+    detect:
+      registry_display_name: Kimi

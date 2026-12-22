@@ -15,6 +15,7 @@ use crate::msix::{self, MsixError};
 use crate::npm::{self, NpmError};
 use crate::runtime::{self, NodeRuntime, RuntimeError};
 use crate::state::{InstallLock, State, ToolState, now_secs};
+use crate::winapp::{self, WinAppError};
 
 /// 安装过程中的事件，用来显示进度。
 #[derive(Debug, Clone, Serialize)]
@@ -85,6 +86,10 @@ pub enum EngineError {
     Msix(#[from] MsixError),
     #[error("{0}")]
     MacApp(#[from] MacAppError),
+    #[error("{0}")]
+    WinApp(#[from] WinAppError),
+    #[error("没有从官方接口得到有效的下载地址，可能是接口有变动，请联系客服（{0}）")]
+    BadVersionApi(String),
     #[error("{name} 需要系统版本 {need} 或更高，当前是 {have}。请先升级系统")]
     OsTooOld {
         name: String,
@@ -168,7 +173,9 @@ impl Engine {
         on(Event::Step {
             step: Step::CheckDependencies,
         });
-        if let Some(need) = &pr.min_os
+        let x64 = self.env.host_arch == Some(crate::env::Arch::X64);
+        let min_os = pr.x64_min_os.as_ref().filter(|_| x64);
+        if let Some(need) = min_os.or(pr.min_os.as_ref())
             && let (Some(n), Some(h)) = (
                 msix::parse_version(need),
                 msix::parse_version(&self.env.os_version),
@@ -229,12 +236,15 @@ impl Engine {
                 let version = self.install_msix(r, pr, url, on).await?;
                 (Some(version), Vec::new())
             }
-            (Source::Direct { url, x64_url }, Method::Dmg { app }) => {
-                let url = match (self.env.host_arch, x64_url) {
-                    (Some(crate::env::Arch::X64), Some(u)) => u,
-                    _ => url,
+            (Source::Direct { .. } | Source::Api { .. }, m) => {
+                let version = match m {
+                    Method::Dmg { app, .. } | Method::Zip { app } => {
+                        self.install_macapp(r, pr, app, on).await?
+                    }
+                    Method::Pkg => self.install_pkg(r, pr, on).await?,
+                    Method::Exe { .. } | Method::Msi => self.install_winapp(r, pr, on).await?,
+                    m => return Err(EngineError::MethodNotYet(method_name(m))),
                 };
-                let version = self.install_dmg(r, pr, url, app, on).await?;
                 (Some(version), Vec::new())
             }
             (_, m) => return Err(EngineError::MethodNotYet(method_name(m))),
@@ -272,25 +282,25 @@ impl Engine {
         };
 
         let url = crate::env::expand_url(url, arch);
-        let etag = self.dl.etag(&url).await;
+        // 不能和微软商店的版本比较：厂商 CDN 上的包常常落后于商店，会每次都判断为“有新版”
+        let pkg = Remote {
+            etag: self.dl.etag(&url).await,
+            sha256: pr.verify.sha256.clone(),
+            version: None,
+            url,
+        };
         let have = msix::installed_version(&identity.name).await?;
-        if let Some(v) = &have {
-            // 不能和微软商店的版本比较：厂商 CDN 上的包常常落后于商店，会每次都判断为“有新版”
-            let up_to_date = match State::load(&self.home)?.tools.get(&r.id) {
-                Some(ToolState::Msix { etag: old, .. }) => etag.is_some() && *old == etag,
-                // 用户自己装的：应用会自行更新，不重复安装，也不登记（免得被 AIDock 卸载）
-                _ => true,
-            };
-            if up_to_date {
-                return Ok(v.clone());
-            }
+        if let Some(v) = &have
+            && self.is_current(r, v, &pkg)?
+        {
+            return Ok(v.clone());
         }
 
         let file = self
             .home
             .join("cache")
             .join(format!("{}-{arch}.msix", r.id));
-        self.fetch(r, pr, url, &file, etag.as_deref(), on).await?;
+        self.fetch(r, &pkg, &file, on).await?;
 
         on(Event::Step { step: Step::Verify });
         let checked = async {
@@ -326,7 +336,7 @@ impl Engine {
             ToolState::Msix {
                 name: identity.name.clone(),
                 version: version.clone(),
-                etag,
+                etag: pkg.etag,
                 installed_at: now_secs(),
             },
         );
@@ -335,16 +345,87 @@ impl Engine {
         Ok(version)
     }
 
+    /// 确定要下载的安装包：地址、用来判断是否有更新的标识、哈希。
+    async fn resolve(&self, r: &Recipe, pr: &PlatformRecipe) -> Result<Remote, EngineError> {
+        let arch = self
+            .env
+            .host_arch
+            .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
+        let x64 = arch == crate::env::Arch::X64;
+        match &pr.source {
+            Source::Direct { url, x64_url } => {
+                let url = x64_url.as_ref().filter(|_| x64).unwrap_or(url);
+                let url = crate::env::expand_url(url, arch);
+                Ok(Remote {
+                    etag: self.dl.etag(&url).await,
+                    sha256: pr.verify.sha256.clone(),
+                    version: None,
+                    url,
+                })
+            }
+            Source::Api {
+                url,
+                url_pointer,
+                x64_url_pointer,
+                version_pointer,
+                sha256_pointer,
+            } => {
+                let api = crate::env::expand_url(url, arch);
+                let v = self.dl.json(&api).await?;
+                let get = |p: &String| v.pointer(p).and_then(|v| v.as_str()).map(str::to_string);
+                let pointer = x64_url_pointer.as_ref().filter(|_| x64);
+                let url = get(pointer.unwrap_or(url_pointer))
+                    .ok_or_else(|| EngineError::BadVersionApi("缺少下载地址".into()))?;
+                if !url.starts_with("https://") && !cfg!(test) {
+                    return Err(EngineError::BadVersionApi("下载地址不是 https".into()));
+                }
+                let sha256 = match sha256_pointer {
+                    // 声明了哈希就必须拿到，不能悄悄跳过校验
+                    Some(p) => Some(
+                        get(p)
+                            .map(|h| h.to_ascii_lowercase())
+                            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                            .ok_or_else(|| EngineError::BadVersionApi("缺少 SHA-256".into()))?,
+                    ),
+                    None => pr.verify.sha256.clone(),
+                };
+                Ok(Remote {
+                    // 地址里带版本号，地址不变就说明没有新版
+                    etag: Some(url.clone()),
+                    sha256,
+                    version: version_pointer.as_ref().and_then(get),
+                    url,
+                })
+            }
+            _ => Err(EngineError::Unsupported(r.name.clone())),
+        }
+    }
+
+    /// 已安装的应用是否不需要更新。
+    fn is_current(&self, r: &Recipe, have: &str, pkg: &Remote) -> Result<bool, EngineError> {
+        let state = State::load(&self.home)?;
+        let Some(tool) = state.tools.get(&r.id) else {
+            // 用户自己装的：这类应用会自行更新，不重复安装，也不登记（免得被 AIDock 卸载）
+            return Ok(true);
+        };
+        let same_file = pkg.etag.is_some() && tool.etag() == pkg.etag.as_deref();
+        // 应用自行更新过：下载地址变了，但装着的已经是最新版
+        let same_version = pkg
+            .version
+            .as_deref()
+            .is_some_and(|latest| covers(have, latest));
+        Ok(same_file || same_version)
+    }
+
     /// 下载安装包到缓存。上次下载好但没装成、且服务器上的文件没变时直接复用（之后照样完整校验）。
     async fn fetch(
         &self,
         r: &Recipe,
-        pr: &PlatformRecipe,
-        url: String,
+        pkg: &Remote,
         file: &Path,
-        etag: Option<&str>,
         on: EventFn<'_>,
     ) -> Result<(), EngineError> {
+        let etag = pkg.etag.as_deref();
         let tag_file = etag_file(file);
         if file.is_file()
             && etag.is_some()
@@ -363,8 +444,9 @@ impl Engine {
                 total,
             })
         };
+        let urls = std::slice::from_ref(&pkg.url);
         self.dl
-            .download(&[url], file, pr.verify.sha256.as_deref(), &progress)
+            .download(urls, file, pkg.sha256.as_deref(), &progress)
             .await?;
         if let Some(t) = etag {
             std::fs::write(&tag_file, t)?;
@@ -372,50 +454,168 @@ impl Engine {
         Ok(())
     }
 
-    /// 下载 dmg，校验签名、公证与 bundle id 后拷贝到“应用程序”，返回版本号。
-    async fn install_dmg(
+    fn cache_file(&self, r: &Recipe, ext: &str) -> PathBuf {
+        let arch = self.env.host_arch.map_or("", |a| a.as_str());
+        self.home
+            .join("cache")
+            .join(format!("{}-{arch}.{ext}", r.id))
+    }
+
+    fn record(&self, r: &Recipe, tool: ToolState) -> Result<(), EngineError> {
+        let mut state = State::load(&self.home)?;
+        state.tools.insert(r.id.clone(), tool);
+        Ok(state.save(&self.home)?)
+    }
+
+    /// 运行 Windows 安装程序（exe / msi），返回版本号。
+    async fn install_winapp(
         &self,
         r: &Recipe,
         pr: &PlatformRecipe,
-        url: &str,
+        on: EventFn<'_>,
+    ) -> Result<String, EngineError> {
+        // 清单校验已保证两者存在；这里再次要求，绝不在缺少校验信息时安装
+        let (Some(signer), Some(name)) =
+            (&pr.verify.authenticode, &pr.detect.registry_display_name)
+        else {
+            return Err(MsixError::WrongPackage("清单缺少签名或应用名称".into()).into());
+        };
+        let pkg = self.resolve(r, pr).await?;
+        if let Some(have) = winapp::find(name) {
+            let v = have.version.clone().unwrap_or_default();
+            if self.is_current(r, &v, &pkg)? {
+                return Ok(v);
+            }
+            // 下载前就检查，免得下完几百 MB 才发现装不了
+            winapp::ensure_not_running(&have).await?;
+        }
+
+        let msi = matches!(pr.method, Method::Msi);
+        let file = self.cache_file(r, if msi { "msi" } else { "exe" });
+        self.fetch(r, &pkg, &file, on).await?;
+
+        on(Event::Step { step: Step::Verify });
+        if let Err(e) = msix::verify_signature(&file, signer).await {
+            // 没通过校验的文件不留在磁盘上
+            discard(&file);
+            return Err(e.into());
+        }
+
+        on(Event::Step {
+            step: Step::InstallApp,
+        });
+        let reboot = match &pr.method {
+            Method::Exe { silent_args } => winapp::install_exe(&file, silent_args).await?,
+            _ => winapp::install_msi(&file).await?,
+        };
+        let entry = winapp::wait_installed(name).await?;
+        if reboot {
+            on(Event::Warning {
+                message: format!("{} 需要重启电脑后才能使用", r.name),
+            });
+        }
+        let version = entry.version.unwrap_or_default();
+        self.record(
+            r,
+            ToolState::WinApp {
+                display_name: name.clone(),
+                version: version.clone(),
+                etag: pkg.etag,
+                installed_at: now_secs(),
+            },
+        )?;
+        discard(&file);
+        Ok(version)
+    }
+
+    /// 用系统安装器安装 macOS pkg，返回版本号。
+    async fn install_pkg(
+        &self,
+        r: &Recipe,
+        pr: &PlatformRecipe,
+        on: EventFn<'_>,
+    ) -> Result<String, EngineError> {
+        let (Some(team), Some(bundle_id)) = (&pr.verify.apple_team_id, &pr.detect.bundle_id) else {
+            return Err(MacAppError::WrongPackage("清单缺少签名或 bundle id".into()).into());
+        };
+        let pkg = self.resolve(r, pr).await?;
+        if let Some(have) = macapp::find_app(&macapp::app_dirs(), bundle_id) {
+            if self.is_current(r, &have.version, &pkg)? {
+                return Ok(have.version);
+            }
+            macapp::ensure_not_running(&have.path).await?;
+        }
+        let file = self.cache_file(r, "pkg");
+        self.fetch(r, &pkg, &file, on).await?;
+
+        on(Event::Step { step: Step::Verify });
+        if let Err(e) = macapp::verify_pkg(&file, team).await {
+            discard(&file);
+            return Err(e.into());
+        }
+        on(Event::Step {
+            step: Step::InstallApp,
+        });
+        macapp::install_pkg(&file).await?;
+        let app = macapp::find_app(&macapp::app_dirs(), bundle_id)
+            .ok_or_else(|| MacAppError::NotDetected(r.name.clone()))?;
+        self.record(
+            r,
+            ToolState::MacPkg {
+                bundle_id: bundle_id.clone(),
+                version: app.version.clone(),
+                etag: pkg.etag,
+                installed_at: now_secs(),
+            },
+        )?;
+        discard(&file);
+        Ok(app.version)
+    }
+
+    /// 下载 dmg 或 zip，校验签名、公证与 bundle id 后拷贝到“应用程序”，返回版本号。
+    async fn install_macapp(
+        &self,
+        r: &Recipe,
+        pr: &PlatformRecipe,
         app_name: &str,
         on: EventFn<'_>,
     ) -> Result<String, EngineError> {
-        let arch = self
-            .env
-            .host_arch
-            .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
         // 清单校验已保证两者存在；这里再次要求，绝不在缺少校验信息时安装
         let (Some(team), Some(bundle_id)) = (&pr.verify.apple_team_id, &pr.detect.bundle_id) else {
             return Err(MacAppError::WrongPackage("清单缺少签名或 bundle id".into()).into());
         };
-        let url = crate::env::expand_url(url, arch);
-        let etag = self.dl.etag(&url).await;
+        let pkg = self.resolve(r, pr).await?;
 
         let target = macapp::target_path(&macapp::app_dirs(), app_name)?;
         let have = macapp::read_app(&target).filter(|a| a.bundle_id == *bundle_id);
-        if let Some(have) = &have {
-            let up_to_date = match State::load(&self.home)?.tools.get(&r.id) {
-                Some(ToolState::MacApp { etag: old, .. }) => etag.is_some() && *old == etag,
-                // 用户自己装的：这类应用会自行更新，不重复安装，也不登记（免得被 AIDock 卸载）
-                _ => true,
-            };
-            if up_to_date {
-                return Ok(have.version.clone());
-            }
+        if let Some(have) = &have
+            && self.is_current(r, &have.version, &pkg)?
+        {
+            return Ok(have.version.clone());
         }
         // 下载前就检查，免得下完几百 MB 才发现装不了
         macapp::ensure_not_running(&target).await?;
         macapp::check_replaceable(&target, bundle_id, team).await?;
 
-        let cache = self.home.join("cache");
-        let file = cache.join(format!("{}-{arch}.dmg", r.id));
-        self.fetch(r, pr, url, &file, etag.as_deref(), on).await?;
+        let zip = matches!(pr.method, Method::Zip { .. });
+        let file = self.cache_file(r, if zip { "zip" } else { "dmg" });
+        self.fetch(r, &pkg, &file, on).await?;
 
         on(Event::Step { step: Step::Verify });
         let checked = async {
-            let mnt = macapp::Mounted::attach(&file, &cache.join(format!("mnt-{}", r.id))).await?;
-            let app = mnt.app(app_name);
+            let dir = self.home.join("cache").join(format!("mnt-{}", r.id));
+            let opened = if zip {
+                macapp::Package::Zip(macapp::Unzipped::extract(&file, &dir).await?)
+            } else {
+                macapp::Package::Dmg(macapp::Mounted::attach(&file, &dir).await?)
+            };
+            let folder = match &pr.method {
+                Method::Dmg {
+                    folder: Some(f), ..
+                } => f.as_str(),
+                _ => "",
+            };
+            let app = opened.path(folder).join(app_name);
             let info = macapp::read_app(&app)
                 .ok_or_else(|| MacAppError::WrongPackage(format!("安装包中没有找到 {app_name}")))?;
             if info.bundle_id != *bundle_id {
@@ -425,10 +625,23 @@ impl Engine {
                 )));
             }
             macapp::verify_signature(&app, team).await?;
-            Ok((mnt, app, info.version))
+            // 清单里的最低版本可能已经过时，以应用自己声明的为准，避免装好却打不开
+            if let Some(need) = &info.min_os
+                && let (Some(n), Some(h)) = (
+                    msix::parse_version(need),
+                    msix::parse_version(&self.env.os_version),
+                )
+                && h < n
+            {
+                return Err(MacAppError::OsTooOld {
+                    need: need.clone(),
+                    have: self.env.os_version.clone(),
+                });
+            }
+            Ok((opened, app, info.version))
         }
         .await;
-        let (mnt, app, version) = match checked {
+        let (opened, app, version) = match checked {
             Ok(v) => v,
             Err(e) => {
                 // 没通过校验的文件不留在磁盘上
@@ -449,7 +662,7 @@ impl Engine {
                 version
             }
         };
-        drop(mnt);
+        drop(opened);
         let mut state = State::load(&self.home)?;
         state.tools.insert(
             r.id.clone(),
@@ -457,7 +670,7 @@ impl Engine {
                 path: target,
                 bundle_id: bundle_id.clone(),
                 version: version.clone(),
-                etag,
+                etag: pkg.etag,
                 installed_at: now_secs(),
             },
         );
@@ -507,23 +720,20 @@ impl Engine {
     pub async fn uninstall(&self, r: &Recipe, on: EventFn<'_>) -> Result<(), EngineError> {
         let _lock = InstallLock::acquire(&self.home)?.ok_or(EngineError::Busy)?;
         let mut state = State::load(&self.home)?;
-        if let Some(ToolState::MacApp {
-            path, bundle_id, ..
-        }) = state.tools.get(&r.id)
-        {
+        let app = state.tools.get(&r.id);
+        if let Some(tool) = app.filter(|t| !matches!(t, ToolState::Npm { .. })) {
             on(Event::Step {
                 step: Step::RemovePackage,
             });
-            macapp::uninstall(path, bundle_id).await?;
-            state.tools.remove(&r.id);
-            state.save(&self.home)?;
-            return Ok(());
-        }
-        if let Some(ToolState::Msix { name, .. }) = state.tools.get(&r.id) {
-            on(Event::Step {
-                step: Step::RemovePackage,
-            });
-            msix::uninstall(name).await?;
+            match tool {
+                ToolState::MacApp {
+                    path, bundle_id, ..
+                } => macapp::uninstall(path, bundle_id).await?,
+                ToolState::MacPkg { bundle_id, .. } => macapp::uninstall_pkg_app(bundle_id).await?,
+                ToolState::Msix { name, .. } => msix::uninstall(name).await?,
+                ToolState::WinApp { display_name, .. } => winapp::uninstall(display_name).await?,
+                ToolState::Npm { .. } => unreachable!(),
+            }
             state.tools.remove(&r.id);
             state.save(&self.home)?;
             return Ok(());
@@ -559,6 +769,24 @@ impl Engine {
         state.save(&self.home)?;
         Ok(())
     }
+}
+
+/// 要下载的安装包。
+struct Remote {
+    url: String,
+    /// 用来判断服务器上的文件有没有变：ETag，或版本接口给出的带版本号的地址。
+    etag: Option<String>,
+    sha256: Option<String>,
+    /// 版本接口给出的最新版本。
+    version: Option<String>,
+}
+
+/// 已安装的 `have` 是否不低于 `latest`。接口给出的版本号可能更长
+/// （接口是 `5.13.2.46730741`，装好后显示 `5.13.2`），只比较共同的部分。
+fn covers(have: &str, latest: &str) -> bool {
+    let n = have.trim().split('.').count();
+    let latest: Vec<&str> = latest.trim().split('.').take(n).collect();
+    msix::at_least(have, &latest.join("."))
 }
 
 /// 与安装包放在一起，记录它对应的 ETag。
@@ -681,7 +909,6 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let e = engine(home.path(), Some(Platform::Macos));
         let r = recipe("chatgpt");
-        let pr = r.platforms.macos.as_ref().unwrap();
         let file = home.path().join("cache").join("x.dmg");
         let url = format!("{}/f", server.base);
         let etag = e.dl.etag(&url).await;
@@ -703,11 +930,122 @@ mod tests {
             (Some("\"v2\""), 2),
             (None, 3),
         ] {
-            e.fetch(&r, pr, url.clone(), &file, tag, &on).await.unwrap();
+            let pkg = Remote {
+                url: url.clone(),
+                etag: tag.map(Into::into),
+                sha256: None,
+                version: None,
+            };
+            e.fetch(&r, &pkg, &file, &on).await.unwrap();
             assert_eq!(downloads.load(Ordering::Relaxed), expected, "{tag:?}");
         }
         discard(&file);
         assert!(!file.exists() && !etag_file(&file).exists());
+    }
+
+    #[tokio::test]
+    async fn version_api_gives_url_hash_and_version() {
+        use crate::download::test_server::{Route, start};
+        let hash = "AB".repeat(32);
+        let body = format!(
+            r#"{{"d":[{{"arm":"https://a/arm.zip","x64":"https://a/x64.zip"}}],"v":"5.13.2.467","h":"{hash}"}}"#
+        );
+        let body: &'static str = body.leak();
+        let server = start([("/v", Route::ok(body.as_bytes()))].into());
+        let home = tempfile::tempdir().unwrap();
+        let mut e = engine(home.path(), Some(Platform::Macos));
+        let mut r = recipe("chatgpt");
+        let source = |sha: &str| Source::Api {
+            url: format!("{}/v", server.base),
+            url_pointer: "/d/0/arm".into(),
+            x64_url_pointer: Some("/d/0/x64".into()),
+            version_pointer: Some("/v".into()),
+            sha256_pointer: Some(sha.into()),
+        };
+        r.platforms.macos.as_mut().unwrap().source = source("/h");
+        let pr = r.platforms.macos.clone().unwrap();
+        let pkg = e.resolve(&r, &pr).await.unwrap();
+        assert_eq!(pkg.url, "https://a/x64.zip");
+        assert_eq!(pkg.etag.as_deref(), Some("https://a/x64.zip"));
+        assert_eq!(pkg.sha256.as_deref(), Some("ab".repeat(32).as_str()));
+        e.env.host_arch = Some(Arch::Arm64);
+        assert_eq!(e.resolve(&r, &pr).await.unwrap().url, "https://a/arm.zip");
+
+        // 用户自己装的不动；AIDock 装的看下载地址或版本号
+        assert!(e.is_current(&r, "1.0", &pkg).unwrap());
+        e.record(
+            &r,
+            ToolState::MacApp {
+                path: "/x".into(),
+                bundle_id: "b".into(),
+                version: "5.13.1".into(),
+                etag: Some("https://a/old.zip".into()),
+                installed_at: 0,
+            },
+        )
+        .unwrap();
+        assert!(!e.is_current(&r, "5.13.1", &pkg).unwrap());
+        assert!(e.is_current(&r, "5.13.2", &pkg).unwrap());
+
+        // 声明了哈希但接口没给：不能跳过校验
+        r.platforms.macos.as_mut().unwrap().source = source("/missing");
+        let pr = r.platforms.macos.clone().unwrap();
+        assert!(matches!(
+            e.resolve(&r, &pr).await,
+            Err(EngineError::BadVersionApi(_))
+        ));
+    }
+
+    /// 真实安装一个官方 msi（PuTTY，约 4 MB，微软证书链签名），只在 CI 的 Windows 上运行。
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore]
+    async fn real_msi() {
+        let r = crate::recipe::parse_yaml(
+            r#"
+id: msi-test
+name: PuTTY
+description: 测试 msi
+category: coding
+homepage: https://www.chiark.greenend.org.uk/~sgtatham/putty/
+platforms:
+  windows:
+    source: { type: direct, url: "https://the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-installer.msi" }
+    method: { type: msi }
+    verify: { authenticode: { subject_contains: CN=Simon Tatham } }
+    detect: { registry_display_name: PuTTY release }
+"#,
+        )
+        .unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut e = Engine::new().unwrap();
+        e.home = home.path().to_path_buf();
+        assert_eq!(e.status(&r).await, ToolStatus::NotInstalled);
+        let v = e.install(&r, &|_| {}).await.unwrap().version;
+        println!("已安装 {v:?}");
+        assert!(matches!(e.status(&r).await, ToolStatus::Installed { .. }));
+        e.uninstall(&r, &|_| {}).await.unwrap();
+        assert_eq!(e.status(&r).await, ToolStatus::NotInstalled);
+
+        // 签名者不符：不安装，也不留下文件
+        let mut bad = r.clone();
+        let pr = bad.platforms.windows.as_mut().unwrap();
+        pr.verify.authenticode.as_mut().unwrap().subject_contains = "CN=Someone Else".into();
+        assert!(matches!(
+            e.install(&bad, &|_| {}).await,
+            Err(EngineError::Msix(MsixError::WrongSigner(_)))
+        ));
+        assert_eq!(e.status(&r).await, ToolStatus::NotInstalled);
+        assert!(!e.cache_file(&r, "msi").exists());
+    }
+
+    #[test]
+    fn compares_versions_of_different_length() {
+        assert!(covers("5.13.2", "5.13.2.46730741"));
+        assert!(covers("5.14.0", "5.13.2.46730741"));
+        assert!(!covers("5.13.1", "5.13.2.46730741"));
+        assert!(covers("3.4.42", "3.4.42"));
+        assert!(!covers("", "3.4.42"));
     }
 
     #[tokio::test]
@@ -716,10 +1054,10 @@ mod tests {
         let mut e = engine(home.path(), Some(Platform::Windows));
         e.env.os_version = "10.0.26100".into();
         let mut r = recipe("chatgpt");
-        r.platforms.windows.as_mut().unwrap().method = Method::Msi;
+        r.platforms.windows.as_mut().unwrap().method = Method::Script;
         assert!(matches!(
             e.install(&r, &|_| {}).await,
-            Err(EngineError::MethodNotYet("msi"))
+            Err(EngineError::MethodNotYet("script"))
         ));
     }
 

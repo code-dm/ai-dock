@@ -47,6 +47,34 @@ pub enum ToolState {
         etag: Option<String>,
         installed_at: u64,
     },
+    /// macOS pkg 安装的应用，按 bundle id 查找。
+    MacPkg {
+        bundle_id: String,
+        version: String,
+        etag: Option<String>,
+        installed_at: u64,
+    },
+    /// Windows exe / msi 安装的应用。
+    WinApp {
+        /// 清单里的 `registry_display_name`。
+        display_name: String,
+        version: String,
+        etag: Option<String>,
+        installed_at: u64,
+    },
+}
+
+impl ToolState {
+    /// 安装时记录的下载标识（ETag，或版本接口给出的下载地址）。
+    pub fn etag(&self) -> Option<&str> {
+        match self {
+            ToolState::Npm { .. } => None,
+            ToolState::MacApp { etag, .. }
+            | ToolState::Msix { etag, .. }
+            | ToolState::MacPkg { etag, .. }
+            | ToolState::WinApp { etag, .. } => etag.as_deref(),
+        }
+    }
 }
 
 fn path(home: &Path) -> PathBuf {

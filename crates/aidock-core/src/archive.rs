@@ -57,6 +57,21 @@ pub fn extract_zip(archive: &Path, dest: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// 检查 zip 中没有会写到目标目录之外的条目（交给系统工具解压之前用）。
+pub fn check_zip_names(archive: &Path) -> io::Result<()> {
+    let mut zip = zip::ZipArchive::new(File::open(archive)?).map_err(io::Error::other)?;
+    for i in 0..zip.len() {
+        let file = zip.by_index_raw(i).map_err(io::Error::other)?;
+        if file.enclosed_name().is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "压缩包含有不安全的路径",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// 7z 自解压程序：程序本身、`;!@Install@!…;!@InstallEnd@!` 配置，之后是普通的 7z 数据。
 /// 只解压数据，不运行程序。
 pub fn extract_7z_sfx(sfx: &Path, dest: &Path) -> io::Result<()> {
