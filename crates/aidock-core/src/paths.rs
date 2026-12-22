@@ -139,16 +139,19 @@ pub fn cli_entry_name() -> &'static str {
     }
 }
 
-/// 应用内置的 `aidock` 命令（Tauri externalBin，与主程序在同一目录）。
+/// 应用内置的命令行程序（Tauri externalBin，与主程序在同一目录）。
+///
+/// 文件名是 `aidock-cli` 而不是 `aidock`：macOS 和 Windows 的文件名默认不区分大小写，
+/// `aidock` 会和主程序 `AIDock` 互相覆盖。用户使用的命令仍然是 `aidock`。
 pub fn bundled_cli() -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let dir = exe
         .parent()
         .ok_or_else(|| io::Error::other("无法确定程序所在目录"))?;
     Ok(dir.join(if cfg!(windows) {
-        "aidock.exe"
+        "aidock-cli.exe"
     } else {
-        "aidock"
+        "aidock-cli"
     }))
 }
 
@@ -299,6 +302,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bundled_cli_does_not_collide_with_main_binary() {
+        // 主程序名见 tauri.conf.json 的 mainBinaryName；文件系统不区分大小写
+        let cli = bundled_cli().unwrap();
+        let stem = cli.file_stem().unwrap().to_string_lossy().to_lowercase();
+        let conf = include_str!("../../../apps/desktop/src-tauri/tauri.conf.json");
+        let conf: serde_json::Value = serde_json::from_str(conf).unwrap();
+        assert_ne!(
+            stem,
+            conf["mainBinaryName"].as_str().unwrap().to_lowercase()
+        );
+        let release = include_str!("../../../apps/desktop/src-tauri/tauri.release.conf.json");
+        assert!(release.contains(&format!("\"binaries/{stem}\"")));
+    }
+
+    #[test]
     fn profile_add_and_remove_round_trip() {
         let original = "export FOO=1\n";
         let added = profile_with_snippet(original).unwrap();
@@ -354,18 +372,18 @@ mod tests {
     #[test]
     fn cmd_shim_is_ascii_under_localappdata() {
         let shim = windows_cmd_shim(
-            r"C:\Users\李雷\AppData\Local\AIDock\aidock.exe",
+            r"C:\Users\李雷\AppData\Local\AIDock\aidock-cli.exe",
             Some(r"C:\Users\李雷\AppData\Local"),
         );
-        assert_eq!(shim, "@\"%LOCALAPPDATA%\\AIDock\\aidock.exe\" %*\r\n");
+        assert_eq!(shim, "@\"%LOCALAPPDATA%\\AIDock\\aidock-cli.exe\" %*\r\n");
         assert!(shim.is_ascii());
         // 不在 LOCALAPPDATA 下时保持原样
         assert_eq!(
             windows_cmd_shim(
-                r"D:\Apps\AIDock\aidock.exe",
+                r"D:\Apps\AIDock\aidock-cli.exe",
                 Some(r"C:\Users\a\AppData\Local")
             ),
-            "@\"D:\\Apps\\AIDock\\aidock.exe\" %*\r\n"
+            "@\"D:\\Apps\\AIDock\\aidock-cli.exe\" %*\r\n"
         );
         // 前缀相同但不是目录边界
         assert!(windows_cmd_shim(r"C:\LocalX\a.exe", Some(r"C:\Local")).contains(r"C:\LocalX"));

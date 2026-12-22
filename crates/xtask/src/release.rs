@@ -33,7 +33,7 @@ pub fn win_setup_name(version: &str) -> String {
     format!("AIDock_{version}_x64-setup.exe")
 }
 
-/// 构建 `aidock` 命令并放到 Tauri externalBin 期望的位置：`binaries/aidock-<target>[.exe]`。
+/// 构建 `aidock` 命令并放到 Tauri externalBin 期望的位置：`binaries/aidock-cli-<target>[.exe]`。
 pub fn sidecar(target: Option<String>) -> Result<()> {
     let target = match target {
         Some(t) => t,
@@ -45,7 +45,7 @@ pub fn sidecar(target: Option<String>) -> Result<()> {
     } else {
         ""
     };
-    let dest = PathBuf::from(format!("{SIDECAR_DIR}/aidock-{target}{exe}"));
+    let dest = PathBuf::from(format!("{SIDECAR_DIR}/aidock-cli-{target}{exe}"));
 
     if target == UNIVERSAL_MAC {
         // Tauri 打 universal 包时会先分别构建两种架构，每次都要找对应架构的文件，
@@ -53,7 +53,7 @@ pub fn sidecar(target: Option<String>) -> Result<()> {
         let mut parts = Vec::new();
         for arch in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
             let built = build_cli(arch)?;
-            let per_arch = PathBuf::from(format!("{SIDECAR_DIR}/aidock-{arch}"));
+            let per_arch = PathBuf::from(format!("{SIDECAR_DIR}/aidock-cli-{arch}"));
             fs::copy(&built, &per_arch)
                 .with_context(|| format!("拷贝 {} 失败", built.display()))?;
             println!("已生成 {}", per_arch.display());

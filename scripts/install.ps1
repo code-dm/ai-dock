@@ -193,7 +193,7 @@ function Invoke-AIDockInstaller {
     }
 
     function Install-Cli([string]$InstallDir) {
-        $cli = Join-Path $InstallDir 'aidock.exe'
+        $cli = Join-Path $InstallDir 'aidock-cli.exe'
         if (-not (Test-Path $cli)) {
             Write-Warning '安装包中没有找到 aidock 命令，跳过命令行工具安装'
             return

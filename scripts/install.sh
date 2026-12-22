@@ -166,7 +166,7 @@ profile_remove() {
 
 install_cli() {
     app=$1
-    cli="$app/Contents/MacOS/aidock"
+    cli="$app/Contents/MacOS/aidock-cli"
     if [ ! -x "$cli" ]; then
         warn "安装包中没有找到 aidock 命令，跳过命令行工具安装"
         return 0

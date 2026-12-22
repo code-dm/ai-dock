@@ -40,6 +40,7 @@ jobs:
   macos:
     needs: prepare
     runs-on: macos-latest
+    timeout-minutes: 45
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -86,9 +87,13 @@ jobs:
           b=target/universal-apple-darwin/release/bundle
           app="$b/macos/AIDock.app"
           test -x "$app/Contents/MacOS/AIDock"
-          test -x "$app/Contents/MacOS/aidock" || { echo "::error::应用中缺少 aidock 命令"; exit 1; }
-          lipo -archs "$app/Contents/MacOS/aidock"
-          "$app/Contents/MacOS/aidock" --version
+          # 文件名不区分大小写，所以列出真实文件名来比对，不能只用 test
+          ls "$app/Contents/MacOS"
+          ls "$app/Contents/MacOS" | grep -qx AIDock
+          ls "$app/Contents/MacOS" | grep -qx aidock-cli || { echo "::error::应用中缺少 aidock-cli"; exit 1; }
+          lipo -archs "$app/Contents/MacOS/AIDock"
+          lipo -archs "$app/Contents/MacOS/aidock-cli"
+          [ "$("$app/Contents/MacOS/aidock-cli" --version)" = "aidock $VERSION" ] || { echo "::error::aidock-cli 版本不符"; exit 1; }
           if [ -n "${{ vars.APPLE_TEAM_ID }}" ]; then
             codesign --verify --deep --strict "$app"
             codesign -dv "$app" 2>&1 | grep -q "TeamIdentifier=${{ vars.APPLE_TEAM_ID }}"
@@ -106,6 +111,7 @@ jobs:
   windows:
     needs: prepare
     runs-on: windows-latest
+    timeout-minutes: 45
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -147,10 +153,12 @@ jobs:
           $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "安装失败：$($p.ExitCode)" }
           $dir = Join-Path $env:LOCALAPPDATA 'AIDock'
-          if (-not (Test-Path "$dir\AIDock.exe")) { throw '缺少 AIDock.exe' }
-          if (-not (Test-Path "$dir\aidock.exe")) { throw '缺少 aidock.exe（sidecar）' }
-          & "$dir\aidock.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw 'aidock --version 失败' }
+          # Test-Path 不区分大小写，所以用 -cnotcontains 比对真实文件名
+          $names = @(Get-ChildItem $dir -File | ForEach-Object Name)
+          $names
+          foreach ($n in 'AIDock.exe', 'aidock-cli.exe') { if ($names -cnotcontains $n) { throw "缺少 $n" } }
+          $v = & "$dir\aidock-cli.exe" --version
+          if ($v -ne "aidock $env:VERSION") { throw "aidock-cli --version 输出不符：$v" }
           $p = Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "卸载失败：$($p.ExitCode)" }
       - name: 整理产物

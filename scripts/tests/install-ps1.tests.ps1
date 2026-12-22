@@ -54,13 +54,13 @@ try {
     Check 'PATH 移除（大小写不敏感）' $script:fakePath 'C:\a;C:\b'
 
     # aidock.cmd：在 LOCALAPPDATA 下时只写 ASCII 的变量形式
-    New-Item -ItemType File -Force -Path "$($env:LOCALAPPDATA)\AIDock\aidock.exe" | Out-Null
+    New-Item -ItemType File -Force -Path "$($env:LOCALAPPDATA)\AIDock\aidock-cli.exe" | Out-Null
     $script:fakePath = ''
     Install-Cli "$($env:LOCALAPPDATA)\AIDock"
     $shimFile = "$($env:USERPROFILE)\.aidock\bin\aidock.cmd"
     $bytes = [IO.File]::ReadAllBytes($shimFile)
     $text = [Text.Encoding]::ASCII.GetString($bytes)
-    Check 'aidock.cmd 内容' $text "@`"%LOCALAPPDATA%\AIDock\aidock.exe`" %*`r`n"
+    Check 'aidock.cmd 内容' $text "@`"%LOCALAPPDATA%\AIDock\aidock-cli.exe`" %*`r`n"
     Check 'aidock.cmd 只含 ASCII' (@($bytes | Where-Object { $_ -gt 127 }).Count) 0
     Check 'Install-Cli 同时加入 PATH' $script:fakePath '%USERPROFILE%\.aidock\bin'
 } finally {

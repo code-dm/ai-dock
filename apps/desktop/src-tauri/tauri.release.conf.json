@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "externalBin": ["binaries/aidock"],
+    "externalBin": ["binaries/aidock-cli"],
     "createUpdaterArtifacts": true
   },
   "plugins": {
