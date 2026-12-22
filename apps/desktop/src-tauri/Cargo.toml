@@ -17,5 +17,7 @@ tauri-build = "2.8"
 [dependencies]
 aidock-core.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
+# 启用 updater 插件后，tauri::generate_context! 生成的代码会直接引用 serde_json
+serde_json = "1.0.157"
 tauri = "2.13"
 tauri-plugin-updater = "2.14"

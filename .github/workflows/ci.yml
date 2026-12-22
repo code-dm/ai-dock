@@ -71,13 +71,19 @@ jobs:
         working-directory: apps/desktop
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - name: tauri build
+      # 用发布配置构建（含内置命令和 updater 插件），提前发现只在打 tag 时才暴露的问题
+      - run: cargo xtask sidecar
+      - name: tauri build（发布配置，不打包）
         shell: bash
         working-directory: apps/desktop
+        env:
+          # 公钥本来就是公开的；fork 的 PR 读不到 vars，用占位值即可，构建时不校验
+          UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY || 'ci-placeholder' }}
         # 失败时把输出末尾写进错误注解：注解无需登录即可通过 API 查看，便于排查
         run: |
           set -o pipefail
-          if ! pnpm tauri build --no-bundle 2>&1 | tee tauri-build.log; then
+          extra=$(jq -nc --arg k "$UPDATER_PUBKEY" '{plugins:{updater:{pubkey:$k}}}')
+          if ! pnpm tauri build --no-bundle --config src-tauri/tauri.release.conf.json --config "$extra" 2>&1 | tee tauri-build.log; then
             msg=$(tail -n 60 tauri-build.log | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=tauri build 失败::${msg}"
             exit 1
