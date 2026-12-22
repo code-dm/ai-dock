@@ -210,12 +210,12 @@ impl Engine {
             }
             (
                 Source::MsStore {
-                    product_id,
                     fallback_direct: Some(url),
+                    ..
                 },
                 Method::Msix,
             ) => {
-                let version = self.install_msix(r, pr, product_id, url, on).await?;
+                let version = self.install_msix(r, pr, url, on).await?;
                 (Some(version), Vec::new())
             }
             (Source::Direct { url, x64_url }, Method::Dmg { app }) => {
@@ -247,7 +247,6 @@ impl Engine {
         &self,
         r: &Recipe,
         pr: &PlatformRecipe,
-        product_id: &str,
         url: &str,
         on: EventFn<'_>,
     ) -> Result<String, EngineError> {
@@ -261,46 +260,26 @@ impl Engine {
             return Err(MsixError::WrongPackage("清单缺少签名或包身份信息".into()).into());
         };
 
-        let latest =
-            crate::msstore::latest_version(self.dl.client(), product_id, &identity.name, arch)
-                .await;
-        let is_latest = |v: &str| {
-            latest
-                .as_deref()
-                .and_then(msix::parse_version)
-                .zip(msix::parse_version(v))
-                .is_some_and(|(want, have)| have >= want)
-        };
-        if let Some(v) = msix::installed_version(&identity.name).await?
-            && is_latest(&v)
-        {
-            // 不登记：可能是用户自己装的，不能让 AIDock 卸载它
-            return Ok(v);
+        let url = crate::env::expand_url(url, arch);
+        let etag = self.dl.etag(&url).await;
+        let have = msix::installed_version(&identity.name).await?;
+        if let Some(v) = &have {
+            // 不能和微软商店的版本比较：厂商 CDN 上的包常常落后于商店，会每次都判断为“有新版”
+            let up_to_date = match State::load(&self.home)?.tools.get(&r.id) {
+                Some(ToolState::Msix { etag: old, .. }) => etag.is_some() && *old == etag,
+                // 用户自己装的：应用会自行更新，不重复安装，也不登记（免得被 AIDock 卸载）
+                _ => true,
+            };
+            if up_to_date {
+                return Ok(v.clone());
+            }
         }
 
         let file = self
             .home
             .join("cache")
             .join(format!("{}-{arch}.msix", r.id));
-        // 上次下载好但没装成（例如应用正在运行）时直接复用，下面照样完整校验
-        let reusable =
-            file.is_file() && msix::read_manifest(&file).is_ok_and(|m| is_latest(&m.version));
-        if !reusable {
-            on(Event::Step {
-                step: Step::Download,
-            });
-            let progress = |downloaded, total| {
-                on(Event::Download {
-                    what: r.name.clone(),
-                    downloaded,
-                    total,
-                })
-            };
-            let urls = [crate::env::expand_url(url, arch)];
-            self.dl
-                .download(&urls, &file, pr.verify.sha256.as_deref(), &progress)
-                .await?;
-        }
+        self.fetch(r, pr, url, &file, etag.as_deref(), on).await?;
 
         on(Event::Step { step: Step::Verify });
         let checked = async {
@@ -314,18 +293,72 @@ impl Engine {
             Ok(m) => m,
             Err(e) => {
                 // 没通过校验的文件不留在磁盘上
-                let _ = tokio::fs::remove_file(&file).await;
+                discard(&file);
                 return Err(e.into());
             }
         };
 
+        // 应用自行更新后可能比 CDN 上的还新，此时不降级
+        let version = match have {
+            Some(v) if msix::at_least(&v, &manifest.version) => v,
+            _ => {
+                on(Event::Step {
+                    step: Step::InstallApp,
+                });
+                msix::install(&file).await?;
+                manifest.version
+            }
+        };
+        let mut state = State::load(&self.home)?;
+        state.tools.insert(
+            r.id.clone(),
+            ToolState::Msix {
+                name: identity.name.clone(),
+                version: version.clone(),
+                etag,
+                installed_at: now_secs(),
+            },
+        );
+        state.save(&self.home)?;
+        discard(&file);
+        Ok(version)
+    }
+
+    /// 下载安装包到缓存。上次下载好但没装成、且服务器上的文件没变时直接复用（之后照样完整校验）。
+    async fn fetch(
+        &self,
+        r: &Recipe,
+        pr: &PlatformRecipe,
+        url: String,
+        file: &Path,
+        etag: Option<&str>,
+        on: EventFn<'_>,
+    ) -> Result<(), EngineError> {
+        let tag_file = etag_file(file);
+        if file.is_file()
+            && etag.is_some()
+            && std::fs::read_to_string(&tag_file).ok().as_deref() == etag
+        {
+            return Ok(());
+        }
         on(Event::Step {
-            step: Step::InstallApp,
+            step: Step::Download,
         });
-        msix::install(&file).await?;
-        self.record_msix(r, &identity.name, &manifest.version)?;
-        let _ = tokio::fs::remove_file(&file).await;
-        Ok(manifest.version)
+        let _ = std::fs::remove_file(&tag_file);
+        let progress = |downloaded, total| {
+            on(Event::Download {
+                what: r.name.clone(),
+                downloaded,
+                total,
+            })
+        };
+        self.dl
+            .download(&[url], file, pr.verify.sha256.as_deref(), &progress)
+            .await?;
+        if let Some(t) = etag {
+            std::fs::write(&tag_file, t)?;
+        }
+        Ok(())
     }
 
     /// 下载 dmg，校验签名、公证与 bundle id 后拷贝到“应用程序”，返回版本号。
@@ -349,14 +382,15 @@ impl Engine {
         let etag = self.dl.etag(&url).await;
 
         let target = macapp::target_path(&macapp::app_dirs(), app_name)?;
-        if let Some(have) = macapp::read_app(&target).filter(|a| a.bundle_id == *bundle_id) {
+        let have = macapp::read_app(&target).filter(|a| a.bundle_id == *bundle_id);
+        if let Some(have) = &have {
             let up_to_date = match State::load(&self.home)?.tools.get(&r.id) {
                 Some(ToolState::MacApp { etag: old, .. }) => etag.is_some() && *old == etag,
                 // 用户自己装的：这类应用会自行更新，不重复安装，也不登记（免得被 AIDock 卸载）
                 _ => true,
             };
             if up_to_date {
-                return Ok(have.version);
+                return Ok(have.version.clone());
             }
         }
         // 下载前就检查，免得下完几百 MB 才发现装不了
@@ -365,30 +399,7 @@ impl Engine {
 
         let cache = self.home.join("cache");
         let file = cache.join(format!("{}-{arch}.dmg", r.id));
-        let tag_file = cache.join(format!("{}-{arch}.dmg.etag", r.id));
-        // 上次下载好但没装成时直接复用，下面照样完整校验
-        let reusable = file.is_file()
-            && etag.is_some()
-            && std::fs::read_to_string(&tag_file).ok().as_deref() == etag.as_deref();
-        if !reusable {
-            on(Event::Step {
-                step: Step::Download,
-            });
-            let _ = std::fs::remove_file(&tag_file);
-            let progress = |downloaded, total| {
-                on(Event::Download {
-                    what: r.name.clone(),
-                    downloaded,
-                    total,
-                })
-            };
-            self.dl
-                .download(&[url], &file, pr.verify.sha256.as_deref(), &progress)
-                .await?;
-            if let Some(t) = &etag {
-                std::fs::write(&tag_file, t)?;
-            }
-        }
+        self.fetch(r, pr, url, &file, etag.as_deref(), on).await?;
 
         on(Event::Step { step: Step::Verify });
         let checked = async {
@@ -410,17 +421,23 @@ impl Engine {
             Ok(v) => v,
             Err(e) => {
                 // 没通过校验的文件不留在磁盘上
-                let _ = std::fs::remove_file(&file);
-                let _ = std::fs::remove_file(&tag_file);
+                discard(&file);
                 return Err(e.into());
             }
         };
 
-        on(Event::Step {
-            step: Step::InstallApp,
-        });
-        macapp::ensure_not_running(&target).await?;
-        macapp::install(&app, &target).await?;
+        // 应用自行更新后可能比下载的还新，此时不降级
+        let version = match have {
+            Some(h) if msix::at_least(&h.version, &version) => h.version,
+            _ => {
+                on(Event::Step {
+                    step: Step::InstallApp,
+                });
+                macapp::ensure_not_running(&target).await?;
+                macapp::install(&app, &target).await?;
+                version
+            }
+        };
         drop(mnt);
         let mut state = State::load(&self.home)?;
         state.tools.insert(
@@ -434,22 +451,8 @@ impl Engine {
             },
         );
         state.save(&self.home)?;
-        let _ = std::fs::remove_file(&file);
-        let _ = std::fs::remove_file(&tag_file);
+        discard(&file);
         Ok(version)
-    }
-
-    fn record_msix(&self, r: &Recipe, name: &str, version: &str) -> io::Result<()> {
-        let mut state = State::load(&self.home)?;
-        state.tools.insert(
-            r.id.clone(),
-            ToolState::Msix {
-                name: name.into(),
-                version: version.into(),
-                installed_at: now_secs(),
-            },
-        );
-        state.save(&self.home)
     }
 
     async fn ensure_node(
@@ -527,6 +530,19 @@ impl Engine {
         state.save(&self.home)?;
         Ok(())
     }
+}
+
+/// 与安装包放在一起，记录它对应的 ETag。
+fn etag_file(file: &Path) -> PathBuf {
+    let mut p = file.as_os_str().to_owned();
+    p.push(".etag");
+    p.into()
+}
+
+/// 删除缓存的安装包。
+fn discard(file: &Path) {
+    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_file(etag_file(file));
 }
 
 fn method_name(m: &Method) -> &'static str {
@@ -626,6 +642,43 @@ mod tests {
             e.install(&recipe("chatgpt"), &no_download).await,
             Err(EngineError::OsTooOld { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn cached_installer_is_reused_only_while_unchanged() {
+        use crate::download::test_server::{Route, start};
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let server = start([("/f", Route::ok(b"new"))].into());
+        let home = tempfile::tempdir().unwrap();
+        let e = engine(home.path(), Some(Platform::Macos));
+        let r = recipe("chatgpt");
+        let pr = r.platforms.macos.as_ref().unwrap();
+        let file = home.path().join("cache").join("x.dmg");
+        let url = format!("{}/f", server.base);
+        let etag = e.dl.etag(&url).await;
+        assert_eq!(etag.as_deref(), Some("\"v1\""));
+        let downloads = AtomicU32::new(0);
+        let on = |ev: Event| {
+            if matches!(
+                ev,
+                Event::Step {
+                    step: Step::Download
+                }
+            ) {
+                downloads.fetch_add(1, Ordering::Relaxed);
+            }
+        };
+        for (tag, expected) in [
+            (etag.as_deref(), 1),
+            (etag.as_deref(), 1),
+            (Some("\"v2\""), 2),
+            (None, 3),
+        ] {
+            e.fetch(&r, pr, url.clone(), &file, tag, &on).await.unwrap();
+            assert_eq!(downloads.load(Ordering::Relaxed), expected, "{tag:?}");
+        }
+        discard(&file);
+        assert!(!file.exists() && !etag_file(&file).exists());
     }
 
     #[tokio::test]

@@ -42,6 +42,9 @@ pub enum ToolState {
         /// Appx 包名，例如 `OpenAI.Codex`。
         name: String,
         version: String,
+        /// 同 `MacApp::etag`。
+        #[serde(default)]
+        etag: Option<String>,
         installed_at: u64,
     },
 }

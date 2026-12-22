@@ -47,6 +47,13 @@ pub fn parse_version(v: &str) -> Option<[u64; 4]> {
     Some(out)
 }
 
+/// `have` 是否不低于 `want`；任何一个无法解析时返回 `false`。
+pub fn at_least(have: &str, want: &str) -> bool {
+    parse_version(have)
+        .zip(parse_version(want))
+        .is_some_and(|(h, w)| h >= w)
+}
+
 fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
     let a = e.try_get_attribute(name).ok()??;
     quick_xml::escape::unescape(&a.value)
@@ -352,6 +359,10 @@ mod tests {
         assert!(parse_version("26.1215.8310.0") > parse_version("26.1214.9999.0"));
         assert_eq!(parse_version("10.0"), Some([10, 0, 0, 0]));
         assert_eq!(parse_version("1.x"), None);
+        assert!(at_least("26.1215.8310.0", "26.1215.2850.0"));
+        assert!(at_least("1.2", "1.2.0.0"));
+        assert!(!at_least("26.1215.2850.0", "26.1215.8310.0"));
+        assert!(!at_least("beta", "beta"));
         assert_eq!(parse_version("1.2.3.4.5"), None);
     }
 }
