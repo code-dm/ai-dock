@@ -135,6 +135,10 @@ pub fn run() {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<Tools>().keep_updated().await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

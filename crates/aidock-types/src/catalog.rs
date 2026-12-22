@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 use crate::recipe::Recipe;
 
 /// 清单集合本体。`version` 单调递增，客户端拒绝比本地缓存更旧的版本（防回滚）。
+///
+/// 客户端读取时逐条解析 `recipes`，不认识的条目只跳过那一条（见 aidock-core 的 `catalog::verify`），
+/// 所以新增来源、安装方式或字段时**不要**提高 `schema`；只有旧客户端完全不能再用时才提高。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Catalog {
     /// 格式版本，目前为 1。
     pub schema: u32,
@@ -25,9 +27,8 @@ pub struct Catalog {
 pub const CATALOG_SCHEMA: u32 = 1;
 
 /// 签名后的传输格式。`payload` 是 [`Catalog`] 的 JSON 原文，签名针对这串字节，
-/// 因此验签不依赖 JSON 序列化的细节。
+/// 因此验签不依赖 JSON 序列化的细节。这一层以后多出来的字段会被忽略，不影响旧客户端。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignedCatalog {
     /// 签名所用公钥的标识，便于将来轮换密钥。
     pub key_id: String,

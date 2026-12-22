@@ -1,6 +1,7 @@
 //! 工具列表、安装、卸载、诊断：把 aidock-core 的引擎接到界面上。
 //!
-//! 界面只传工具 id，清单一律从内置清单里取，网页内容无法指定下载地址或要运行的程序。
+//! 界面只传工具 id，清单一律从后端的清单（内置的，或验过签名的在线清单）里取，
+//! 网页内容无法指定下载地址或要运行的程序。
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -9,8 +10,9 @@ use aidock_core::doctor::{self, Check, Fix};
 use aidock_core::engine::{
     Cancel, Engine, EngineError, ErrorKind, Event, Installed, Plan, Storage, ToolStatus,
 };
+use aidock_core::launch;
+use aidock_core::online::{self, Store, ToolList};
 use aidock_core::types::{Category, Recipe};
-use aidock_core::{builtin, launch};
 use serde::Serialize;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -20,7 +22,8 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
 pub struct Tools {
     engine: Result<Arc<Engine>, String>,
-    recipes: Vec<Recipe>,
+    /// 正在使用的清单，只在界面刷新工具列表时更换。
+    list: Mutex<Arc<ToolList>>,
     /// 正在进行的安装或卸载。
     job: Mutex<Option<Arc<Cancel>>>,
 }
@@ -81,14 +84,17 @@ impl Drop for Job<'_> {
 
 impl Tools {
     pub fn new() -> Tools {
-        let recipes = builtin::recipes();
-        let engine = match &recipes {
-            Ok(_) => Engine::new().map(Arc::new).map_err(|e| e.to_string()),
-            Err(e) => Err(format!("内置清单有误：{e}")),
+        // 只读本机的清单，不联网；更新在后台进行，见 `keep_updated`
+        let (engine, list) = match Engine::new() {
+            Err(e) => (Err(e.to_string()), ToolList::default()),
+            Ok(e) => match Store::new(e.home()).load() {
+                Ok(list) => (Ok(Arc::new(e)), list),
+                Err(e) => (Err(format!("内置清单有误：{e}")), ToolList::default()),
+            },
         };
         Tools {
             engine,
-            recipes: recipes.unwrap_or_default(),
+            list: Mutex::new(Arc::new(list)),
             job: Mutex::new(None),
         }
     }
@@ -117,11 +123,42 @@ impl Tools {
             .map_err(|e| ErrorInfo::new(ErrorKind::Other, &format!("AIDock 初始化失败：{e}")))
     }
 
-    fn find(&self, id: &str) -> Result<&Recipe, ErrorInfo> {
-        self.recipes
-            .iter()
-            .find(|r| r.id == id)
+    fn list(&self) -> Arc<ToolList> {
+        self.list.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// 换上后台下载好的清单。正在安装或卸载时不换。
+    fn reload(&self, engine: &Engine) -> Arc<ToolList> {
+        if !self.busy()
+            && let Ok(list) = Store::new(engine.home()).load()
+        {
+            *self.list.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(list);
+        }
+        self.list()
+    }
+
+    /// 可以安装的工具。
+    fn find(&self, id: &str) -> Result<Recipe, ErrorInfo> {
+        self.list().find(id).cloned().ok_or_else(|| {
+            ErrorInfo::new(
+                ErrorKind::Other,
+                "这个工具不在当前的工具清单里，可能已经下架，不能安装或更新",
+            )
+        })
+    }
+
+    /// 可以打开和卸载的工具，包括已经下架但还装着的。
+    fn find_installed(&self, id: &str) -> Result<Recipe, ErrorInfo> {
+        self.list()
+            .find_installed(id, self.engine()?)
             .ok_or_else(|| ErrorInfo::new(ErrorKind::Other, "没有找到这个工具"))
+    }
+
+    /// 在后台定期下载最新的清单。
+    pub async fn keep_updated(&self) {
+        if let Ok(engine) = &self.engine {
+            online::keep_updated(engine).await;
+        }
     }
 }
 
@@ -158,11 +195,15 @@ async fn blocking<T: Send + 'static>(
 pub async fn list_tools(tools: State<'_, Tools>) -> Result<Vec<Tool>, ErrorInfo> {
     let engine = tools.engine()?;
     let platform = engine.environment().platform;
-    let statuses = engine.statuses(&tools.recipes).await;
-    Ok(tools
-        .recipes
+    let list = tools.reload(engine);
+    let mut recipes = list.recipes.clone();
+    recipes.extend(list.delisted(engine));
+    let statuses = engine.statuses(&recipes).await;
+    Ok(recipes
         .iter()
         .zip(statuses)
+        // 已经下架，电脑上也没有了：不再显示
+        .filter(|(r, s)| *s != ToolStatus::NotInstalled || list.find(&r.id).is_some())
         .map(|(r, status)| Tool {
             id: r.id.clone(),
             name: r.name.clone(),
@@ -184,7 +225,7 @@ pub async fn list_tools(tools: State<'_, Tools>) -> Result<Vec<Tool>, ErrorInfo>
 /// 安装前的信息：版本、大小、磁盘空间。
 #[tauri::command]
 pub async fn plan(tools: State<'_, Tools>, id: String) -> Result<Plan, ErrorInfo> {
-    Ok(tools.engine()?.plan(tools.find(&id)?).await?)
+    Ok(tools.engine()?.plan(&tools.find(&id)?).await?)
 }
 
 #[tauri::command]
@@ -196,7 +237,7 @@ pub async fn install(
     let (engine, recipe) = (tools.engine()?, tools.find(&id)?);
     let job = tools.start()?;
     let on = forward(on_event);
-    Ok(engine.install_cancellable(recipe, &on, &job.1).await?)
+    Ok(engine.install_cancellable(&recipe, &on, &job.1).await?)
 }
 
 #[tauri::command]
@@ -205,10 +246,10 @@ pub async fn uninstall(
     id: String,
     on_event: Channel<Event>,
 ) -> Result<(), ErrorInfo> {
-    let (engine, recipe) = (tools.engine()?, tools.find(&id)?);
+    let (engine, recipe) = (tools.engine()?, tools.find_installed(&id)?);
     let _job = tools.start()?;
     let on = forward(on_event);
-    Ok(engine.uninstall(recipe, &on).await?)
+    Ok(engine.uninstall(&recipe, &on).await?)
 }
 
 /// 取消正在进行的下载。返回 `false` 表示已经开始安装，不能取消。
@@ -219,12 +260,12 @@ pub fn cancel(tools: State<'_, Tools>) -> bool {
 
 #[tauri::command]
 pub async fn open_tool(tools: State<'_, Tools>, id: String) -> Result<(), ErrorInfo> {
-    Ok(tools.engine()?.open(tools.find(&id)?).await?)
+    Ok(tools.engine()?.open(&tools.find_installed(&id)?).await?)
 }
 
 #[tauri::command]
 pub fn open_homepage(tools: State<'_, Tools>, id: String) -> Result<(), ErrorInfo> {
-    let recipe = tools.find(&id)?;
+    let recipe = tools.find_installed(&id)?;
     launch::open_url(&recipe.homepage).map_err(|e| EngineError::from(e).into())
 }
 
@@ -237,7 +278,7 @@ pub struct Diagnosis {
 
 #[tauri::command]
 pub async fn diagnose(tools: State<'_, Tools>) -> Result<Diagnosis, ErrorInfo> {
-    let checks = doctor::run(tools.engine()?, &tools.recipes).await;
+    let checks = doctor::run(tools.engine()?, &tools.list().recipes).await;
     let report = doctor::report(env!("CARGO_PKG_VERSION"), &checks);
     Ok(Diagnosis { checks, report })
 }

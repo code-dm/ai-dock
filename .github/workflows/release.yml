@@ -17,8 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      catalog_version: ${{ steps.v.outputs.catalog_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 内置清单的版本号要数提交数，需要完整历史
+          fetch-depth: 0
       - id: v
         name: 检查版本号一致
         run: |
@@ -29,6 +33,9 @@ jobs:
           echo "tag=$tag tauri.conf=$conf package.json=$pkg Cargo.toml=$cargo"
           [ "$tag" = "$conf" ] && [ "$tag" = "$pkg" ] && [ "$tag" = "$cargo" ] || { echo "::error::版本号不一致"; exit 1; }
           echo "version=$tag" >> "$GITHUB_OUTPUT"
+          # 和 recipes.yml 用同样的规则，客户端据此判断内置清单和在线清单哪个新
+          echo "catalog_version=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+          ls keys/*.pub 2>/dev/null || echo "::warning::keys/ 里没有公钥：这个版本不会在线更新工具清单（见 docs/release.md）"
       - name: 检查必需的配置
         env:
           TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
@@ -43,6 +50,7 @@ jobs:
     timeout-minutes: 45
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      AIDOCK_BUILTIN_CATALOG_VERSION: ${{ needs.prepare.outputs.catalog_version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -114,6 +122,7 @@ jobs:
     timeout-minutes: 45
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      AIDOCK_BUILTIN_CATALOG_VERSION: ${{ needs.prepare.outputs.catalog_version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

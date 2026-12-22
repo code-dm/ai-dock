@@ -24,6 +24,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # 测试的是仓库里的清单，不能被已经发布的在线清单替换
+  AIDOCK_CATALOG_URL: "off"
 
 jobs:
   # 与平台无关的部分：格式、lint、单测、Schema 与清单校验

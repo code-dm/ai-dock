@@ -10,11 +10,13 @@ use aidock_types::{Recipe, Source};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::CatalogError;
 use crate::disk;
 use crate::engine::{Engine, has_git};
 use crate::git::GitRuntime;
+use crate::online::{Origin, Store, ToolList, UpdateError};
 use crate::runtime::NodeRuntime;
-use crate::state::{State, ToolState};
+use crate::state::{State, ToolState, now_secs};
 
 const GB: u64 = 1024 * 1024 * 1024;
 const NET_TIMEOUT: Duration = Duration::from_secs(10);
@@ -60,7 +62,9 @@ fn check(name: &str, level: Level, detail: impl Into<String>, advice: Option<&st
 /// 运行全部检查。各项互不影响，网络检查同时进行，最多约 10 秒。
 pub async fn run(engine: &Engine, recipes: &[Recipe]) -> Vec<Check> {
     let mut out = vec![system(engine), space(engine.home())];
-    out.extend(network(engine, recipes).await);
+    let (net, list) = tokio::join!(network(engine, recipes), catalog(engine));
+    out.push(list);
+    out.extend(net);
     out.extend(appx_services());
     out.extend(runtimes(engine.home()));
     out.push(records(engine.home()));
@@ -182,6 +186,49 @@ async fn network(engine: &Engine, recipes: &[Recipe]) -> Vec<Check> {
         ));
     }
     out
+}
+
+/// 工具清单的来源和版本。顺便更新一次，能看出清单服务器连不连得上。
+async fn catalog(engine: &Engine) -> Check {
+    let store = Store::new(engine.home());
+    let updated = store.update(engine, NET_TIMEOUT).await;
+    match store.load() {
+        Ok(list) => describe_catalog(&list, updated.err()),
+        Err(e) => check("工具清单", Level::Fail, e.to_string(), Some("请联系客服")),
+    }
+}
+
+fn describe_catalog(list: &ToolList, failed: Option<UpdateError>) -> Check {
+    let mut detail = list.origin.describe(now_secs() as i64);
+    if list.version > 0 {
+        detail.push_str(&format!("，版本 {}", list.version));
+    }
+    if !list.skipped.is_empty() {
+        detail.push_str(&format!(
+            "；有 {} 个工具的新信息需要升级 AIDock 后才能使用",
+            list.skipped.len()
+        ));
+    }
+    let failed = failed.filter(|e| !matches!(e, UpdateError::Disabled));
+    let Some(e) = failed else {
+        let level = match &list.origin {
+            Origin::Online { .. } => Level::Ok,
+            Origin::Builtin(_) => Level::Info,
+        };
+        return check("工具清单", level, detail, None);
+    };
+    detail.push_str(&format!("；检查更新失败：{e}"));
+    // 时间不对会让所有在线清单都“过期”或“还没生效”
+    let clock = matches!(
+        e,
+        UpdateError::Catalog(CatalogError::Expired | CatalogError::NotYetValid)
+    );
+    let advice = if clock {
+        "不影响使用。请检查电脑的日期和时间是否正确"
+    } else {
+        "不影响使用，AIDock 会自动重试。如果某个工具装不上，请换一个网络再试"
+    };
+    check("工具清单", Level::Warn, detail, Some(advice))
 }
 
 fn source_hosts(s: &Source) -> Vec<String> {
@@ -361,6 +408,31 @@ mod tests {
                 assert!(hosts.iter().all(|h| h.contains('.') && !h.contains('{')));
             }
         }
+    }
+
+    #[test]
+    fn describes_the_catalog() {
+        let day = 86_400;
+        let mut list = ToolList {
+            version: 7,
+            origin: Origin::Online {
+                expires_at: now_secs() as i64 + 3 * day + 60,
+            },
+            ..Default::default()
+        };
+        let c = describe_catalog(&list, None);
+        assert_eq!(c.level, Level::Ok);
+        assert_eq!(c.detail, "在线清单，还有 3 天到期，版本 7");
+        // 更新失败要提醒，但说明不影响使用；没有启用时不算失败
+        let c = describe_catalog(&list, Some(UpdateError::Network("连接超时".into())));
+        assert_eq!(c.level, Level::Warn);
+        assert!(c.detail.contains("连接超时") && c.advice.unwrap().contains("不影响使用"));
+        let c = describe_catalog(&list, Some(CatalogError::Expired.into()));
+        assert!(c.advice.unwrap().contains("日期"));
+        list = ToolList::default();
+        let c = describe_catalog(&list, Some(UpdateError::Disabled));
+        assert_eq!(c.level, Level::Info);
+        assert_eq!(c.detail, "内置清单（没有启用在线更新）");
     }
 
     #[test]

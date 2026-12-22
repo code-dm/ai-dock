@@ -1,0 +1,90 @@
+name: 发布工具清单
+
+# recipes/ 合并到 main 后，签名并发布工具清单，用户不用升级 AIDock 就能用上。说明见 docs/release.md。
+#
+# - 版本号是 main 的历史提交数：同一个提交算出来总是一样，新提交一定更大（前提是不改写 main 的历史）。
+# - 清单有效期 30 天，每周重新签名一次。过期后客户端会退回内置清单。
+# - 私有仓库按分钟计费：只用 Linux，没有配置密钥时几秒钟就结束。
+on:
+  push:
+    branches: [main]
+    paths: ["recipes/**", "keys/**", ".github/workflows/recipes.yml"]
+  schedule:
+    - cron: "17 2 * * 1" # 每周一，北京时间 10:17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # 依次发布，不能让旧清单后上传
+  group: recipes
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    # 只从 main 发布：别的分支算出的版本号可能更大，用户用过之后就不再接受 main 发布的清单。
+    # 还没有 CDN 时，定期重新签名没有意义，跳过。
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.CDN_PROVIDER != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检查签名密钥
+        id: key
+        env:
+          HAS_KEY: ${{ secrets.AIDOCK_CATALOG_KEY != '' }}
+        run: |
+          echo "ready=$HAS_KEY" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEY" != true ]; then
+            echo "::notice title=没有发布清单::没有配置 Secret AIDOCK_CATALOG_KEY，已跳过。配置方法见 docs/release.md 的“发布工具清单”一节"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ready == 'true'
+        with:
+          # 总是用 main 最新的提交：重新运行以前的任务时，也不会发布旧清单
+          ref: main
+          # 版本号要数提交数，需要完整历史
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.key.outputs.ready == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.key.outputs.ready == 'true'
+        with:
+          shared-key: xtask
+      # 先编译再签名：编译过程接触不到私钥
+      - run: cargo build -p xtask
+        if: steps.key.outputs.ready == 'true'
+      - name: 校验、生成并签名
+        id: sign
+        if: steps.key.outputs.ready == 'true'
+        env:
+          AIDOCK_CATALOG_KEY: ${{ secrets.AIDOCK_CATALOG_KEY }}
+        run: |
+          version=$(git rev-list --count HEAD)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cargo xtask catalog --version "$version" --out dist/catalog.json
+      - name: 用公钥再验证一遍
+        if: steps.key.outputs.ready == 'true'
+        # 指定 bash 才会启用 pipefail，否则 tee 会掩盖失败
+        shell: bash
+        run: cargo xtask verify-catalog dist/catalog.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.ready == 'true'
+        with:
+          name: catalog-${{ steps.sign.outputs.version }}
+          path: dist/catalog.json
+          retention-days: 30
+      - name: 没有配置 CDN
+        if: steps.key.outputs.ready == 'true' && vars.CDN_PROVIDER == ''
+        run: |
+          echo "::warning title=清单还没有上线::没有配置 Variable CDN_PROVIDER，签好的清单只保存为本次运行的产物，用户收不到。可以下载后手动上传到 CDN 的 aidock/catalog.json"
+      - name: 上传到国内 CDN
+        if: steps.key.outputs.ready == 'true' && vars.CDN_PROVIDER != ''
+        run: |
+          # TODO(M1)：和 release.yml 一起，选定阿里云 OSS 或腾讯云 COS 后实现上传：
+          #   dist/catalog.json → <bucket>/aidock/catalog.json（Content-Type: application/json，缓存 60 秒）
+          echo "::error::CDN 上传尚未实现（CDN_PROVIDER=${{ vars.CDN_PROVIDER }}）"
+          exit 1

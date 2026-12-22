@@ -4,10 +4,12 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use aidock_core::engine::{Engine, Event, ToolStatus};
+use aidock_core::online::{Store, ToolList};
 use aidock_core::types::Recipe;
-use aidock_core::{builtin, doctor as diagnose, recipe};
+use aidock_core::{doctor as diagnose, recipe};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -54,12 +56,12 @@ async fn main() -> ExitCode {
 }
 
 async fn doctor(fix: bool) -> ExitCode {
-    let (engine, all) = match (engine(), recipes()) {
-        (Ok(e), Ok(r)) => (e, r),
-        (Err(c), _) | (_, Err(c)) => return c,
+    let (engine, list) = match prepare(false).await {
+        Ok(v) => v,
+        Err(c) => return c,
     };
     eprintln!("正在检查，大约需要 10 秒…");
-    let checks = diagnose::run(&engine, &all).await;
+    let checks = diagnose::run(&engine, &list.recipes).await;
     print!("{}", diagnose::report(env!("CARGO_PKG_VERSION"), &checks));
     for c in &checks {
         if let Some(advice) = &c.advice {
@@ -83,45 +85,69 @@ async fn doctor(fix: bool) -> ExitCode {
     }
 }
 
-fn engine() -> Result<Engine, ExitCode> {
-    Engine::new().map_err(|e| {
+/// 初始化引擎并读取工具清单。`refresh` 为真且太久没更新时，先花几秒检查更新；
+/// 更新失败不影响使用，具体原因可以用 `aidock doctor` 查看。
+async fn prepare(refresh: bool) -> Result<(Engine, ToolList), ExitCode> {
+    let engine = Engine::new().map_err(|e| {
         eprintln!("初始化失败：{e}");
         ExitCode::FAILURE
-    })
-}
-
-fn recipes() -> Result<Vec<Recipe>, ExitCode> {
-    builtin::recipes().map_err(|e| {
+    })?;
+    let store = Store::new(engine.home());
+    if refresh && store.is_stale() {
+        let _ = store.update(&engine, Duration::from_secs(5)).await;
+    }
+    let list = store.load().map_err(|e| {
         eprintln!("内置清单有误（这是 AIDock 的问题，请联系客服）：{e}");
         ExitCode::FAILURE
-    })
+    })?;
+    Ok((engine, list))
 }
 
-fn find(id: &str) -> Result<Recipe, ExitCode> {
-    let all = recipes()?;
-    let ids: Vec<&str> = all.iter().map(|r| r.id.as_str()).collect();
-    let ids = ids.join("、");
-    all.into_iter().find(|r| r.id == id).ok_or_else(|| {
-        eprintln!("没有找到工具 `{id}`。可以安装的有：{ids}");
-        ExitCode::from(2)
-    })
+/// 准备好引擎并找到工具。`install` 为真时只找能安装的，否则也包括已经下架但还装着的。
+async fn find(id: &str, install: bool) -> Result<(Engine, Recipe), ExitCode> {
+    let (engine, list) = prepare(install).await?;
+    let installed = list.find_installed(id, &engine);
+    let found = if install {
+        list.find(id).cloned()
+    } else {
+        installed.clone()
+    };
+    if let Some(r) = found {
+        return Ok((engine, r));
+    }
+    if let Some(notes) = installed.and_then(|r| r.notes) {
+        eprintln!("不能安装或更新 `{id}`：{notes}");
+    } else {
+        let ids: Vec<&str> = list.recipes.iter().map(|r| r.id.as_str()).collect();
+        eprintln!("没有找到工具 `{id}`。可以安装的有：{}", ids.join("、"));
+    }
+    Err(ExitCode::from(2))
 }
 
 async fn list() -> ExitCode {
-    let (engine, all) = match (engine(), recipes()) {
-        (Ok(e), Ok(r)) => (e, r),
-        (Err(c), _) | (_, Err(c)) => return c,
+    let (engine, list) = match prepare(true).await {
+        Ok(v) => v,
+        Err(c) => return c,
     };
-    let width = all.iter().map(|r| r.id.len()).max().unwrap_or(0);
-    for r in &all {
+    let delisted = list.delisted(&engine);
+    let all = || list.recipes.iter().chain(&delisted);
+    let width = all().map(|r| r.id.len()).max().unwrap_or(0);
+    for r in all() {
         let status = match engine.status(r).await {
+            // 已经下架，电脑上也没有了
+            ToolStatus::NotInstalled if list.find(&r.id).is_none() => continue,
             ToolStatus::Installed { version: Some(v) } => format!("已安装 {v}"),
             ToolStatus::Installed { version: None } => "已安装".into(),
             ToolStatus::NotInstalled => "未安装".into(),
             ToolStatus::Unsupported => "当前系统不支持".into(),
             ToolStatus::Unknown => "暂时无法检测".into(),
         };
-        println!("{:<width$}  {}（{status}）", r.id, r.name);
+        let note = if list.find(&r.id).is_none() {
+            "，已不在清单里，只能打开和卸载"
+        } else {
+            ""
+        };
+        println!("{:<width$}  {}（{status}{note}）", r.id, r.name);
     }
     ExitCode::SUCCESS
 }
@@ -194,9 +220,9 @@ impl Reporter {
 }
 
 async fn install(id: &str) -> ExitCode {
-    let (engine, r) = match (engine(), find(id)) {
-        (Ok(e), Ok(r)) => (e, r),
-        (Err(c), _) | (_, Err(c)) => return c,
+    let (engine, r) = match find(id, true).await {
+        Ok(v) => v,
+        Err(c) => return c,
     };
     if let Some(notes) = &r.notes {
         eprintln!("提示：{notes}");
@@ -230,9 +256,9 @@ async fn install(id: &str) -> ExitCode {
 }
 
 async fn open(id: &str) -> ExitCode {
-    let (engine, r) = match (engine(), find(id)) {
-        (Ok(e), Ok(r)) => (e, r),
-        (Err(c), _) | (_, Err(c)) => return c,
+    let (engine, r) = match find(id, false).await {
+        Ok(v) => v,
+        Err(c) => return c,
     };
     match engine.open(&r).await {
         Ok(()) => {
@@ -247,9 +273,9 @@ async fn open(id: &str) -> ExitCode {
 }
 
 async fn uninstall(id: &str) -> ExitCode {
-    let (engine, r) = match (engine(), find(id)) {
-        (Ok(e), Ok(r)) => (e, r),
-        (Err(c), _) | (_, Err(c)) => return c,
+    let (engine, r) = match find(id, false).await {
+        Ok(v) => v,
+        Err(c) => return c,
     };
     let rep = Reporter::new();
     let result = engine.uninstall(&r, &|ev| rep.on(ev)).await;

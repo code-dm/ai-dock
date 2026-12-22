@@ -1,9 +1,12 @@
 //! 编进程序的内置清单（来自仓库的 `recipes/*.yaml`，见 `build.rs`）。
 //!
-//! 内置清单随程序一起签名，离线也能用；以后从 CDN 拿到更新的签名清单时，以签名清单为准。
+//! 内置清单随程序一起签名，离线也能用；从 CDN 拿到更新的签名清单时以它为准（见 [`crate::online`]）。
+//!
+//! 版本号 `BUILTIN_VERSION` 是构建时那个提交的历史提交数，和在线清单用同一套规则，可以直接比较。
 
 use aidock_types::Recipe;
 
+use crate::catalog::TrustedKey;
 use crate::recipe::{self, RecipeError};
 
 include!(concat!(env!("OUT_DIR"), "/builtin_recipes.rs"));
@@ -16,6 +19,14 @@ pub fn recipes() -> Result<Vec<Recipe>, RecipeError> {
         .collect::<Result<Vec<_>, _>>()?;
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
+}
+
+/// 验证在线清单用的公钥（来自 `keys/*.pub`）。
+pub fn catalog_keys() -> Vec<TrustedKey> {
+    CATALOG_KEYS
+        .iter()
+        .filter_map(|(id, key)| TrustedKey::from_base64(id, key).ok())
+        .collect()
 }
 
 /// 按 id 查找内置清单。
@@ -39,5 +50,10 @@ mod tests {
         }
         assert!(find("claude-code").unwrap().is_some());
         assert!(find("nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn all_builtin_keys_are_valid() {
+        assert_eq!(catalog_keys().len(), CATALOG_KEYS.len());
     }
 }
