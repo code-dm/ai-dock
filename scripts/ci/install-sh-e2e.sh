@@ -32,7 +32,7 @@ says "此脚本未经发布流程处理"
 clean
 UNSIGNED=1
 
-step "全新安装旧版本 $old，装完自动打开"
+step "全新安装旧版本 ${old}，装完自动打开"
 run "-s -- --version $old" || fail "安装失败"
 cat "$log"
 says "已安装到 $app"

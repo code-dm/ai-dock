@@ -104,6 +104,10 @@ jobs:
       - run: sh -n scripts/install.sh
       - run: shellcheck --shell=sh scripts/install.sh
       - run: shellcheck scripts/ci/*.sh
+      - name: 变量后面紧跟中文时要写成 ${变量}
+        # macOS 自带的 bash 3.2 会把中文的一部分当成变量名，报 unbound variable
+        run: |
+          if grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]' scripts/install.sh scripts/ci/*.sh; then exit 1; fi
       - name: PowerShell 语法检查
         shell: pwsh
         run: |

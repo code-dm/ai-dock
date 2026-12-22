@@ -124,7 +124,7 @@ verify_app_signature() {
     esac
     codesign --verify --deep --strict "$app" >/dev/null 2>&1 || die "安装包签名无效，可能已损坏或被篡改"
     team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
-    [ "$team" = "$EXPECTED_TEAM_ID" ] || die "安装包的开发者签名不符（$team），已停止安装"
+    [ "$team" = "$EXPECTED_TEAM_ID" ] || die "安装包的开发者签名不符（${team}），已停止安装"
     if command -v spctl >/dev/null 2>&1; then
         spctl --assess --type execute "$app" >/dev/null 2>&1 || die "安装包未通过 Apple 公证校验"
     fi
@@ -194,7 +194,7 @@ do_install() {
 
     if [ -z "$version" ]; then
         say "正在查询最新版本…"
-        download "$mirror/LATEST" "$TMP_DIR/LATEST" || die "无法连接下载服务器（$mirror），请检查网络后重试"
+        download "$mirror/LATEST" "$TMP_DIR/LATEST" || die "无法连接下载服务器（${mirror}），请检查网络后重试"
         version=$(tr -d ' \r\n' <"$TMP_DIR/LATEST")
     fi
     case "$version" in
@@ -247,7 +247,7 @@ do_uninstall() {
     quit_running_app
     for dir in /Applications "$HOME/Applications"; do
         if [ -d "$dir/$APP_NAME" ]; then
-            rm -rf "${dir:?}/$APP_NAME" || die "无法删除 $dir/$APP_NAME，请检查权限"
+            rm -rf "${dir:?}/$APP_NAME" || die "无法删除 $dir/${APP_NAME}，请检查权限"
             say "已删除 $dir/$APP_NAME"
         fi
     done
