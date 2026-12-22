@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::detect::{self, Status};
 use crate::download::{DownloadError, Downloader};
 use crate::env::Environment;
+use crate::git::{self, GitError};
 use crate::macapp::{self, MacAppError};
 use crate::msix::{self, MsixError};
 use crate::npm::{self, NpmError};
@@ -27,12 +28,17 @@ pub enum Event {
         downloaded: u64,
         total: Option<u64>,
     },
+    /// 不影响安装结果、但需要告诉用户的情况。
+    Warning {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Step {
     CheckDependencies,
+    PrepareGit,
     PrepareNode,
     Download,
     Verify,
@@ -47,6 +53,7 @@ impl Step {
     pub fn label(self) -> &'static str {
         match self {
             Step::CheckDependencies => "检查依赖",
+            Step::PrepareGit => "准备 Git",
             Step::PrepareNode => "准备运行环境（Node.js）",
             Step::Download => "下载安装包",
             Step::Verify => "验证安全（检查官方签名）",
@@ -68,11 +75,6 @@ pub enum EngineError {
     MethodNotYet(&'static str),
     #[error("另一个安装或卸载正在进行，请等它完成后再试")]
     Busy,
-    #[error(
-        "需要先安装 Git。请从 https://git-scm.com 或国内镜像 \
-         https://registry.npmmirror.com/binary.html?path=git-for-windows/ 下载安装后重试（后续版本会自动安装）"
-    )]
-    NeedGit,
     #[error("{0} 不是通过 AIDock 安装的，无法自动卸载")]
     NotManaged(String),
     #[error("{0}")]
@@ -179,8 +181,17 @@ impl Engine {
                 have: self.env.os_version.clone(),
             });
         }
-        if pr.depends.contains(&Dependency::Git) && !has_git().await {
-            return Err(EngineError::NeedGit);
+        if platform == Platform::Windows
+            && pr.depends.contains(&Dependency::Git)
+            && !has_git()
+            && let Err(e) = self.ensure_git(on).await
+        {
+            // 没有 Git 时 Claude Code 会改用 PowerShell，仍然可用，所以不中断安装
+            on(Event::Warning {
+                message: format!(
+                    "Git 没有装好，不影响使用，部分功能会改用 PowerShell。重新安装一次可以重试。原因：{e}"
+                ),
+            });
         }
 
         let (version, commands) = match (&pr.source, &pr.method) {
@@ -455,6 +466,24 @@ impl Engine {
         Ok(version)
     }
 
+    async fn ensure_git(&self, on: EventFn<'_>) -> Result<(), GitError> {
+        let Some(arch) = self.env.host_arch else {
+            return Ok(());
+        };
+        on(Event::Step {
+            step: Step::PrepareGit,
+        });
+        let progress = |downloaded, total| {
+            on(Event::Download {
+                what: format!("Git {}", git::VERSION),
+                downloaded,
+                total,
+            })
+        };
+        git::ensure(&self.dl, &self.home, arch, &progress).await?;
+        Ok(())
+    }
+
     async fn ensure_node(
         &self,
         platform: Platform,
@@ -560,7 +589,7 @@ fn method_name(m: &Method) -> &'static str {
 }
 
 /// 系统里是否有可用的 git。
-async fn has_git() -> bool {
+pub fn has_git() -> bool {
     if find_in_path("git").is_some() {
         return true;
     }

@@ -14,6 +14,6 @@ platforms:
   windows:
     source: { type: npm, package: "@anthropic-ai/claude-code" }
     method: { type: npm }
-    # Windows 上的 Claude Code 依赖 Git for Windows（Git Bash）
+    # 官方推荐安装 Git for Windows（用其中的 Git Bash 执行命令）；没有时会改用 PowerShell
     depends: [node, git]
     detect: { command: claude --version }

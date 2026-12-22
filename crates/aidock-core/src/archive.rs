@@ -1,8 +1,8 @@
-//! 解压 tar.gz 与 zip。两者都拒绝写到目标目录之外的条目（`..`、绝对路径）。
+//! 解压 tar.gz、zip 与 7z 自解压程序。都拒绝写到目标目录之外的条目（`..`、绝对路径）。
 
 use std::fs::File;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::io::{self, Read, Seek};
+use std::path::{Component, Path, PathBuf};
 
 /// 解压 `.tar.gz` 到 `dest`，保留可执行权限与软链接。
 pub fn extract_tar_gz(archive: &Path, dest: &Path) -> io::Result<()> {
@@ -55,6 +55,52 @@ pub fn extract_zip(archive: &Path, dest: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// 7z 自解压程序：程序本身、`;!@Install@!…;!@InstallEnd@!` 配置，之后是普通的 7z 数据。
+/// 只解压数据，不运行程序。
+pub fn extract_7z_sfx(sfx: &Path, dest: &Path) -> io::Result<()> {
+    // 整个读进内存（约 70 MB）：解码器每次只读几个字节，而且读之前都重新定位，
+    // 直接读文件会产生海量系统调用（实测要几分钟），BufReader 也会因为重新定位而失效
+    let data = std::fs::read(sfx)?;
+    let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
+    let find = |from: usize, pat: &[u8]| {
+        data[from..]
+            .windows(pat.len())
+            .position(|w| w == pat)
+            .map(|i| from + i)
+    };
+    let end = find(0, b";!@InstallEnd@!").ok_or_else(|| bad("不是预期的自解压程序"))?;
+    let start = find(end, b"7z\xBC\xAF\x27\x1C").ok_or_else(|| bad("自解压程序中没有 7z 数据"))?;
+    extract_7z(io::Cursor::new(&data[start..]), dest)
+}
+
+fn extract_7z<R: Read + Seek>(src: R, dest: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dest)?;
+    let mut ar = sevenz_rust2::ArchiveReader::new(src, sevenz_rust2::Password::empty())
+        .map_err(io::Error::other)?;
+    ar.for_each_entries(|entry, data| {
+        let rel = Path::new(entry.name());
+        let safe = rel.components().all(|c| matches!(c, Component::Normal(_)));
+        if !safe || entry.name().contains([':', '\0']) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("压缩包含有不安全的路径：{}", entry.name()),
+            )
+            .into());
+        }
+        let out = dest.join(rel);
+        if entry.is_directory() {
+            std::fs::create_dir_all(&out)?;
+        } else {
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            io::copy(data, &mut File::create(&out)?)?;
+        }
+        Ok(true)
+    })
+    .map_err(io::Error::other)
 }
 
 /// 解压后目录中唯一的子目录（例如 `node-v26.15.1-darwin-arm64/`）。
@@ -169,6 +215,31 @@ mod tests {
         }
         assert!(extract_zip(&bad, &dir.path().join("out2")).is_err());
         assert!(!dir.path().join("evil").exists());
+    }
+
+    #[test]
+    fn rejects_files_that_are_not_sfx() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("x.exe");
+        for data in [&b"MZ garbage"[..], b"MZ;!@InstallEnd@!no archive"] {
+            std::fs::write(&f, data).unwrap();
+            assert!(extract_7z_sfx(&f, &dir.path().join("out")).is_err());
+        }
+    }
+
+    /// 用真实的 PortableGit 验证；文件较大，平时不跑：
+    /// `AIDOCK_TEST_SFX=<文件> cargo test -p aidock-core real_portable_git -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_portable_git() {
+        let sfx = std::env::var("AIDOCK_TEST_SFX").unwrap();
+        let out = PathBuf::from(std::env::var("AIDOCK_TEST_OUT").unwrap());
+        let t = std::time::Instant::now();
+        extract_7z_sfx(Path::new(&sfx), &out).unwrap();
+        println!("解压用时 {:?}", t.elapsed());
+        for f in ["cmd/git.exe", "bin/bash.exe", "post-install.bat"] {
+            assert!(out.join(f).is_file(), "{f}");
+        }
     }
 
     #[test]

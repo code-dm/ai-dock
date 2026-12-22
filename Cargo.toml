@@ -27,6 +27,12 @@ rust-version = "1.92"
 aidock-types = { path = "crates/aidock-types" }
 aidock-core = { path = "crates/aidock-core" }
 
+# 未优化的 LZMA 解压极慢，开发和 CI 的调试构建里也要优化
+[profile.dev.package.lzma-rust2]
+opt-level = 3
+[profile.dev.package.sevenz-rust2]
+opt-level = 3
+
 [profile.release]
 lto = true
 codegen-units = 1

@@ -42,7 +42,8 @@ pub enum Category {
 pub enum Dependency {
     /// AIDock 管理的私有 Node.js 运行时（不会改动系统里已有的 Node）。
     Node,
-    /// Git（Windows 上为 Git for Windows）。
+    /// Git，仅对 Windows 有效。系统里没有时安装 AIDock 私有的 Git for Windows。
+    /// 属于推荐依赖：装不上时只提示，不中断安装。
     Git,
 }
 

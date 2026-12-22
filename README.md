@@ -6,7 +6,7 @@ AIDock 是一个帮助非专业用户安装 AI 工具的桌面助手，支持 Wo
 > - **M0 骨架**：环境探测、清单格式与校验、清单签名与验签。
 > - **M1 安装 AIDock 本身**：一行命令安装脚本、发布流程、内置 `aidock` 命令、自动更新。
 > - **M2 安装引擎（进行中）**：已支持 npm 类工具（Claude Code、Codex CLI）和 ChatGPT（macOS 用官方 dmg，校验 Apple 签名与公证；Windows 用官方 MSIX，校验微软签名），包括私有 Node 运行时、下载器、安装检测与卸载。
->   zip / pkg / exe / msi 执行器、从微软商店接口下载、自动安装 Git 还在开发。
+>   zip / pkg / exe / msi 执行器、从微软商店接口下载还在开发。
 
 ## 目录结构
 

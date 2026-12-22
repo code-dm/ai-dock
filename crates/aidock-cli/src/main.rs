@@ -77,6 +77,17 @@ fn doctor() -> ExitCode {
                 |v| format!("v{v}")
             )
         );
+        if cfg!(windows) {
+            let git = aidock_core::git::GitRuntime::location(&home).installed_version();
+            println!(
+                "Git：{}",
+                match (aidock_core::engine::has_git(), git) {
+                    (true, _) => "使用系统中已安装的".into(),
+                    (false, Some(v)) => format!("{v}（AIDock 私有）"),
+                    (false, None) => "未安装（安装需要它的工具时会自动安装）".into(),
+                }
+            );
+        }
         println!("命令目录：{}", home.join("bin").display());
     }
     if env.is_supported() {
@@ -151,6 +162,12 @@ impl Reporter {
                     eprintln!();
                 }
                 eprintln!("→ {}", step.label());
+            }
+            Event::Warning { message } => {
+                if last.take().is_some() && self.tty {
+                    eprintln!();
+                }
+                eprintln!("  注意：{message}");
             }
             Event::Download {
                 what,

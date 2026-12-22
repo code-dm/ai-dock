@@ -184,15 +184,28 @@ pub fn windows_wrapper(tool_id: &str, package: &str, entry: &str) -> String {
     } else {
         format!("\"%USERPROFILE%\\.aidock\\runtime\\node\\node.exe\" \"{target}\" %*")
     };
-    [
+    let mut lines = vec![
         "@echo off".to_string(),
         format!("rem {}", marker(tool_id)),
         "setlocal".to_string(),
-        "set \"PATH=%USERPROFILE%\\.aidock\\runtime\\node;%PATH%\"".to_string(),
-        run,
-        String::new(),
-    ]
-    .join("\r\n")
+    ];
+    if package == "@anthropic-ai/claude-code" {
+        // Claude Code 用这个变量找 Git Bash，找不到时会改用 PowerShell。
+        // 只在用户没有设置、PATH 里也没有 Git 时才指向私有 Git（必须在下面修改 PATH 之前判断）
+        let bash = r"%USERPROFILE%\.aidock\runtime\git\bin\bash.exe";
+        lines.push(format!(
+            "for %%G in (git.exe) do if \"%%~$PATH:G\"==\"\" if not defined CLAUDE_CODE_GIT_BASH_PATH \
+             if exist \"{bash}\" set \"CLAUDE_CODE_GIT_BASH_PATH={bash}\""
+        ));
+    }
+    // 私有 Git 放在最后：用户以后自己装了 Git，就用用户的
+    lines.push(
+        r#"set "PATH=%USERPROFILE%\.aidock\runtime\node;%PATH%;%USERPROFILE%\.aidock\runtime\git\cmd""#
+            .to_string(),
+    );
+    lines.push(run);
+    lines.push(String::new());
+    lines.join("\r\n")
 }
 
 /// 判断已有文件是否是 AIDock 为 `tool_id` 生成的包装命令。
@@ -456,6 +469,15 @@ mod tests {
             r#""%USERPROFILE%\.aidock\runtime\node\node.exe" "%USERPROFILE%\.aidock\npm\node_modules\@anthropic-ai\claude-code\cli.js" %*"#
         ));
         assert!(w.contains("AIDock wrapper for claude-code"));
+        assert!(w.contains(r";%PATH%;%USERPROFILE%\.aidock\runtime\git\cmd"));
+        let bash = w.find("CLAUDE_CODE_GIT_BASH_PATH").unwrap();
+        assert!(
+            bash < w.find("set \"PATH=").unwrap(),
+            "要在修改 PATH 之前判断"
+        );
+        let codex = windows_wrapper("codex", "@openai/codex", "bin/codex.js");
+        assert!(!codex.contains("CLAUDE"));
+        assert!(w.ends_with("\r\n") && codex.ends_with("\r\n"));
     }
 
     #[test]

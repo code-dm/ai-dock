@@ -174,7 +174,7 @@ pub enum RuntimeError {
     Download(#[from] DownloadError),
     #[error("安装 Node.js 失败：{0}")]
     Io(#[from] io::Error),
-    #[error("替换旧版 Node.js 失败，请先关闭正在运行的命令行工具（例如 Claude Code）后重试：{0}")]
+    #[error("替换旧版本失败，请先关闭正在运行的命令行工具（例如 Claude Code）后重试：{0}")]
     InUse(io::Error),
 }
 
@@ -210,13 +210,8 @@ pub async fn ensure(
         }
         let inner = archive::single_top_dir(&staging)?;
         std::fs::write(inner.join(VERSION_MARKER), version)?;
-        remove_dir_if_exists(&old)?;
-        if target.exists() {
-            std::fs::rename(&target, &old).map_err(RuntimeError::InUse)?;
-        }
-        std::fs::rename(&inner, &target)?;
+        replace_dir(&inner, &target, &old)?;
         let _ = std::fs::remove_dir_all(&staging);
-        let _ = std::fs::remove_dir_all(&old);
         Ok(())
     })
     .await
@@ -225,7 +220,37 @@ pub async fn ensure(
     Ok(rt)
 }
 
-fn remove_dir_if_exists(dir: &Path) -> io::Result<()> {
+/// 用 `new` 整体替换 `target`；失败时还原旧版。`old` 是同一目录下的临时位置。
+pub(crate) fn replace_dir(new: &Path, target: &Path, old: &Path) -> Result<(), RuntimeError> {
+    remove_dir_if_exists(old)?;
+    if target.exists() {
+        rename_retry(target, old).map_err(RuntimeError::InUse)?;
+    }
+    if let Err(e) = rename_retry(new, target) {
+        if old.exists() {
+            let _ = rename_retry(old, target);
+        }
+        return Err(e.into());
+    }
+    let _ = std::fs::remove_dir_all(old);
+    Ok(())
+}
+
+/// Windows 上刚写入的文件可能正被安全软件扫描，改名会暂时被拒绝，稍等重试。
+fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
+    let mut tries = if cfg!(windows) { 10 } else { 0 };
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && tries > 0 => {
+                tries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            r => return r,
+        }
+    }
+}
+
+pub(crate) fn remove_dir_if_exists(dir: &Path) -> io::Result<()> {
     match std::fs::remove_dir_all(dir) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -294,6 +319,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn replace_dir_swaps_or_restores() {
+        let d = tempfile::tempdir().unwrap();
+        let (new, target, old) = (d.path().join("n"), d.path().join("t"), d.path().join("o"));
+        for (dir, text) in [(&new, "2"), (&target, "1")] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("v"), text).unwrap();
+        }
+        replace_dir(&new, &target, &old).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("v")).unwrap(), "2");
+        assert!(!old.exists() && !new.exists());
+        // 新目录不存在：失败并保留现有版本
+        assert!(replace_dir(&new, &target, &old).is_err());
+        assert_eq!(std::fs::read_to_string(target.join("v")).unwrap(), "2");
     }
 
     #[test]

@@ -91,7 +91,7 @@
           "const": "node"
         },
         {
-          "description": "Git（Windows 上为 Git for Windows）。",
+          "description": "Git，仅对 Windows 有效。系统里没有时安装 AIDock 私有的 Git for Windows。\n属于推荐依赖：装不上时只提示，不中断安装。",
           "type": "string",
           "const": "git"
         }

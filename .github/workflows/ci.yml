@@ -111,6 +111,7 @@ jobs:
       # GitHub 的机器在境外，访问国内镜像慢且不稳定；国内镜像这条路径在开发机上验证
       AIDOCK_NODE_MIRROR: https://nodejs.org/dist
       AIDOCK_NPM_REGISTRY: https://registry.npmjs.org
+      AIDOCK_GIT_MIRROR: https://github.com/git-for-windows/git/releases/download
       # 工具 id:命令名
       TOOLS: claude-code:claude codex:codex
     steps:
@@ -156,6 +157,54 @@ jobs:
               echo "::error::卸载 $id 后命令仍然存在"; exit 1
             fi
           done
+      # GitHub 的机器自带 Git，这里从环境变量里去掉它，模拟普通用户的电脑
+      - name: 没有 Git 的电脑：自动安装私有 Git（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          function Check($ok, $msg) { if (-not $ok) { throw $msg } }
+          $aidock = "$PWD\target\debug\aidock.exe"
+          $rt = "$env:USERPROFILE\.aidock\runtime"
+          Check (-not (Test-Path "$rt\git")) '系统里有 Git 时不应安装私有 Git'
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:ProgramFiles, Env:ProgramW6432, Env:CLAUDE_CODE_GIT_BASH_PATH -ErrorAction Ignore
+          Check (-not (Get-Command git -ErrorAction Ignore)) '测试环境里仍能找到 Git'
+
+          $t = Get-Date
+          $log = (& $aidock install claude-code 2>&1 | Out-String); $log
+          Check ($LASTEXITCODE -eq 0) '安装失败'
+          "用时 $([int]((Get-Date) - $t).TotalSeconds) 秒"
+          Check ($log.Contains('准备 Git') -and -not $log.Contains('注意：')) '没有正常安装 Git'
+          & "$rt\git\cmd\git.exe" --version
+          Check ($LASTEXITCODE -eq 0) 'git 无法运行'
+          & "$rt\git\bin\bash.exe" -lc 'uname -s && git --version && ls / >/dev/null && echo ok | grep ok'
+          Check ($LASTEXITCODE -eq 0) 'Git Bash 无法运行'
+          Check (-not (Test-Path "$rt\.git-staging")) '留下了临时文件'
+          Check (-not (Get-ChildItem "$env:USERPROFILE\.aidock\cache" -Filter 'PortableGit*')) '缓存没有清理'
+          & $aidock doctor
+
+          # 把包装命令的最后一步换成打印环境，确认工具实际拿到的变量
+          $cmd = "$env:USERPROFILE\.aidock\bin\claude.cmd"
+          & $cmd --version
+          Check ($LASTEXITCODE -eq 0) 'claude 无法运行'
+          $lines = @(Get-Content $cmd | Where-Object { $_ })
+          $probe = "$env:RUNNER_TEMP\probe.cmd"
+          ($lines[0..($lines.Count - 2)] + 'echo BASH=[%CLAUDE_CODE_GIT_BASH_PATH%]' + 'where git') | Set-Content $probe -Encoding ascii
+          $out = (& $probe | Out-String); $out
+          Check ($out.Contains("BASH=[$rt\git\bin\bash.exe]")) '没有指向私有 Git Bash'
+          Check ($out.Contains("$rt\git\cmd\git.exe")) 'PATH 里没有私有 Git'
+          # 用户后来自己装了 Git：应当用用户的
+          $env:Path += ';C:\Program Files\Git\cmd'
+          $out = (& $probe | Out-String); $out
+          Check ($out.Contains('BASH=[]')) '用户有自己的 Git 时不应指向私有 Git'
+          Check ($out.IndexOf('C:\Program Files\Git') -lt $out.IndexOf("$rt\git")) '用户的 Git 应当优先'
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+
+          $log = (& $aidock install claude-code 2>&1 | Out-String)
+          Check ($LASTEXITCODE -eq 0 -and -not $log.Contains('下载 Git')) '重复安装时不应重新下载 Git'
+          & $aidock uninstall claude-code
+          Check ($LASTEXITCODE -eq 0) '卸载失败'
       # 官方 dmg，约 600 MB；放在同一个任务里，少占一台 macOS 机器
       - name: ChatGPT：安装 dmg、校验、重复安装、卸载（macOS）
         if: runner.os == 'macOS'
