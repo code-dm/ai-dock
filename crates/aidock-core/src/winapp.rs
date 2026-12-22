@@ -14,6 +14,8 @@ use crate::powershell::{self, PsError};
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// 安装或卸载程序退出后，等待注册表更新的时间（NSIS 的卸载程序会复制自己后提前退出）。
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// 安装记录消失后，等待后台删完文件的时间（豆包先删记录，再删文件）。
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum WinAppError {
@@ -155,7 +157,7 @@ async fn msiexec(action: &str) -> Result<i32, WinAppError> {
 /// 等待应用出现在安装记录中。
 pub async fn wait_installed(name: &str) -> Result<Entry, WinAppError> {
     let mut found = None;
-    settle(|| {
+    settle(SETTLE_TIMEOUT, || {
         found = find(name);
         found.is_some()
     })
@@ -200,11 +202,14 @@ pub async fn uninstall(name: &str, silent_args: &[String]) -> Result<(), WinAppE
         run(&exe, &args).await?
     };
     check_exit(code)?;
-    if settle(|| find(name).is_none()).await {
-        Ok(())
-    } else {
-        Err(WinAppError::StillInstalled(entry.display_name))
+    if !settle(SETTLE_TIMEOUT, || find(name).is_none()).await {
+        return Err(WinAppError::StillInstalled(entry.display_name));
     }
+    // 文件没删完就重装会冲突。等不到也不算失败：有的卸载程序会留下自己
+    if let Some((exe, _)) = uninstall_command(&entry, &[]).filter(|_| !entry.msi) {
+        settle(CLEANUP_TIMEOUT, || !exe.exists()).await;
+    }
+    Ok(())
 }
 
 fn uninstall_command(entry: &Entry, silent_args: &[String]) -> Option<(PathBuf, String)> {
@@ -221,13 +226,13 @@ fn uninstall_command(entry: &Entry, silent_args: &[String]) -> Option<(PathBuf, 
     Some((exe, args))
 }
 
-async fn settle(mut done: impl FnMut() -> bool) -> bool {
+async fn settle(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
     let start = std::time::Instant::now();
     loop {
         if done() {
             return true;
         }
-        if start.elapsed() > SETTLE_TIMEOUT {
+        if start.elapsed() > timeout {
             return false;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;

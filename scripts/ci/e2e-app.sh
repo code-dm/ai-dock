@@ -28,5 +28,9 @@ for id in "$@"; do
     "$aidock" uninstall "$id"
   fi
   listed "$id" 未安装
+  # 卸载程序会先删安装记录、再在后台删文件，AIDock 应当等文件删完才返回
+  if [ "$id" = doubao ] && [ "${RUNNER_OS:-}" = Windows ]; then
+    [ ! -e "$LOCALAPPDATA/Doubao/Application/uninstall.exe" ] || fail "$id：文件还没有删完"
+  fi
   echo "::endgroup::"
 done

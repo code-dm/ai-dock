@@ -30,7 +30,8 @@ platforms:
     method:
       type: exe
       silent_args: ["--command=quiet_install"]
-      uninstall_args: ["--command=quiet_uninstall"]
+      # 卸载程序的参数和安装程序不同，只认 --quiet；不带参数会弹出窗口。保留用户数据
+      uninstall_args: ["--quiet"]
     min_os: "10.0"
     verify:
       authenticode:
