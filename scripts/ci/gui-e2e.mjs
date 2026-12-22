@@ -139,6 +139,8 @@ try {
   await has(KIMI, "正在运行", 60_000);
   await shot("5-running");
   await click(KIMI, "退出并卸载");
+  await until("退出或询问", 60_000, async () => /已卸载|强制退出并卸载/.test(await text(KIMI)));
+  if ((await text(KIMI)).includes("强制退出并卸载")) await click(KIMI, "强制退出并卸载");
   await has(KIMI, "已卸载", 180_000);
   step("运行时卸载有提示，点“退出并卸载”成功");
 

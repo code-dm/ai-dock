@@ -176,9 +176,10 @@ const FIND: &str = "$d = $env:AIDOCK_DIR + '\\'; \
 
 /// 先像点右上角的叉那样关闭窗口。窗口还开着，多半是在询问用户（例如要不要保存），不强行结束；
 /// 窗口没了但程序还在，是收进了任务栏右下角，或者是后台程序，直接结束。
-const QUIT: &str = "@(Find-App) | Where-Object { $_.MainWindowHandle -ne 0 } | \
+/// 用户确认过强行退出时（`AIDOCK_FORCE`），不管窗口。
+const QUIT: &str = "$open = -not $env:AIDOCK_FORCE; \
+    @(Find-App) | Where-Object { $_.MainWindowHandle -ne 0 } | \
     ForEach-Object { [void]$_.CloseMainWindow() }; \
-    $open = $true; \
     for ($i = 0; $open -and $i -lt 10; $i++) { Start-Sleep 1; \
         $open = [bool]@(Find-App | Where-Object { $_.MainWindowHandle -ne 0 }).Count }; \
     if (-not $open) { Start-Sleep 2; \
@@ -186,34 +187,37 @@ const QUIT: &str = "@(Find-App) | Where-Object { $_.MainWindowHandle -ne 0 } | \
             Find-App | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1 } }; \
     @{ open = $open; count = @(Find-App).Count }";
 
-async fn on_processes(entry: &Entry, script: &str) -> Result<Value, WinAppError> {
+async fn on_processes(entry: &Entry, script: &str, force: bool) -> Result<Value, WinAppError> {
     let Some(dir) = entry.dir().filter(|d| d.parent().is_some()) else {
         return Ok(Value::Null);
     };
     let dir = dir.to_string_lossy();
-    let vars = [("AIDOCK_DIR", dir.trim_end_matches('\\'))];
+    let vars = [
+        ("AIDOCK_DIR", dir.trim_end_matches('\\')),
+        ("AIDOCK_FORCE", if force { "1" } else { "" }),
+    ];
     let script = format!("{FIND}{script}");
     Ok(powershell::run(&script, &vars, Duration::from_secs(90)).await?)
 }
 
 /// 应用正在运行时返回错误：覆盖或卸载运行中的应用会卡住，或只完成一半。
 pub async fn ensure_not_running(entry: &Entry) -> Result<(), WinAppError> {
-    let v = on_processes(entry, "@{ count = @(Find-App).Count }").await?;
+    let v = on_processes(entry, "@{ count = @(Find-App).Count }", false).await?;
     if v["count"].as_u64().unwrap_or(0) > 0 {
         return Err(WinAppError::Running(entry.display_name.clone()));
     }
     Ok(())
 }
 
-/// 退出正在运行的应用。
-pub async fn quit(name: &str) -> Result<(), WinAppError> {
+/// 退出正在运行的应用。它的窗口关不掉时返回 [`WinAppError::WontQuit`]，用户确认后再用 `force`。
+pub async fn quit(name: &str, force: bool) -> Result<(), WinAppError> {
     let Some(entry) = find(name) else {
         return Ok(());
     };
     if ensure_not_running(&entry).await.is_ok() {
         return Ok(());
     }
-    let v = on_processes(&entry, QUIT).await?;
+    let v = on_processes(&entry, QUIT, force).await?;
     if v["open"].as_bool() == Some(true) {
         return Err(WinAppError::WontQuit(entry.display_name));
     }

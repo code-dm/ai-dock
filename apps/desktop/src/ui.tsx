@@ -166,6 +166,7 @@ export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
 }
 
 const ADVICE: Partial<Record<ErrorInfo["kind"], string>> = {
+  "wont-quit": "确定没有要保存的内容，也可以强制退出它。",
   running:
     "只关闭窗口，它可能还在后台运行。没保存的内容请先保存，然后让 AIDock 帮你退出它。",
   network: "请检查网络后重试，已经下载的部分会保留。也可以到“诊断”页看看是哪里不通。",

@@ -45,6 +45,8 @@ export interface Mock {
   freeSpace: number;
   /** 正在运行的工具，退出后才能卸载 */
   running: Set<string>;
+  /** 请它退出时不肯退出的工具 */
+  stubborn: Set<string>;
   contact: Contact | null;
   privacy: Privacy;
   update: UpdateInfo | null;
@@ -72,6 +74,7 @@ export function setup(tick = 120): Mock {
     planError: null,
     freeSpace: 86_000 * MB,
     running: new Set(),
+    stubborn: new Set(),
     contact: CONTACT,
     privacy: { available: true, stats: false },
     update: null,
@@ -120,7 +123,7 @@ export function setup(tick = 120): Mock {
   mockIPC(
     async (cmd, payload) => {
       mock.calls.push(cmd);
-      const args = (payload ?? {}) as { id: string; allow: boolean; onEvent: Channel<EngineEvent> };
+      const args = (payload ?? {}) as { id: string; allow: boolean; force: boolean; onEvent: Channel<EngineEvent> };
       switch (cmd) {
         case "environment":
           return { appVersion: "0.1.0", osName: "Windows", osVersion: "10.0.26100", platform: "windows", arch: "x64" };
@@ -147,6 +150,8 @@ export function setup(tick = 120): Mock {
           return install(args.id, (e) => args.onEvent.onmessage(e));
         case "quit_tool":
           await wait();
+          if (mock.stubborn.has(args.id) && !args.force)
+            throw { kind: "wont-quit", message: `${find(args.id).name} 没有退出，可能正在等你确认`, detail: null };
           mock.running.delete(args.id);
           return null;
         case "open_tool":

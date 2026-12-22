@@ -120,6 +120,8 @@ pub enum ErrorKind {
     Cancelled,
     /// 应用正在运行，退出后重试即可；可以用 [`Engine::quit`] 代为退出。
     Running,
+    /// 请它退出，它没有退出。用户确认后可以强行结束。
+    WontQuit,
     Network,
     Space,
     /// 另一个安装正在进行。
@@ -134,8 +136,12 @@ impl EngineError {
             E::Cancelled
             | E::WinApp(WinAppError::Cancelled)
             | E::MacApp(MacAppError::Cancelled) => ErrorKind::Cancelled,
-            E::WinApp(WinAppError::Running(_) | WinAppError::WontQuit(_))
-            | E::MacApp(MacAppError::Running(_) | MacAppError::WontQuit(_)) => ErrorKind::Running,
+            E::WinApp(WinAppError::Running(_)) | E::MacApp(MacAppError::Running(_)) => {
+                ErrorKind::Running
+            }
+            E::WinApp(WinAppError::WontQuit(_)) | E::MacApp(MacAppError::WontQuit(_)) => {
+                ErrorKind::WontQuit
+            }
             E::Download(DownloadError::AllFailed(_) | DownloadError::VersionApi(_))
             | E::Runtime(RuntimeError::Download(_)) => ErrorKind::Network,
             E::NoSpace { .. } => ErrorKind::Space,
@@ -155,7 +161,7 @@ impl EngineError {
             | E::OsTooOld { .. }
             | E::MacApp(MacAppError::OsTooOld { .. }) => EventErrorKind::Unsupported,
             _ => match self.kind() {
-                ErrorKind::Running => EventErrorKind::Running,
+                ErrorKind::Running | ErrorKind::WontQuit => EventErrorKind::Running,
                 ErrorKind::Network => EventErrorKind::Network,
                 ErrorKind::Space => EventErrorKind::Space,
                 ErrorKind::Busy => EventErrorKind::Busy,
@@ -321,17 +327,20 @@ impl Engine {
     }
 
     /// 退出正在运行的桌面应用，之后才能更新或卸载。命令行工具不需要退出。
-    pub async fn quit(&self, r: &Recipe) -> Result<(), EngineError> {
+    /// `force`：不等它处理没保存的内容，直接结束，必须先得到用户同意。
+    pub async fn quit(&self, r: &Recipe, force: bool) -> Result<(), EngineError> {
         match State::load(&self.home)?.tools.get(&r.id) {
             Some(ToolState::MacApp {
                 path, bundle_id, ..
-            }) => macapp::quit(path, bundle_id).await?,
+            }) => macapp::quit(path, bundle_id, force).await?,
             Some(ToolState::MacPkg { bundle_id, .. }) => {
                 if let Some(app) = macapp::find_app(&macapp::app_dirs(), bundle_id) {
-                    macapp::quit(&app.path, bundle_id).await?;
+                    macapp::quit(&app.path, bundle_id, force).await?;
                 }
             }
-            Some(ToolState::WinApp { display_name, .. }) => winapp::quit(display_name).await?,
+            Some(ToolState::WinApp { display_name, .. }) => {
+                winapp::quit(display_name, force).await?
+            }
             // 用户自己装的应用，AIDock 不更新也不卸载
             _ => {}
         }

@@ -395,22 +395,32 @@ async fn wait_gone(app: &Path, seconds: u32) -> Result<bool, MacAppError> {
     Ok(false)
 }
 
-/// 退出正在运行的应用。应用自己不肯退出时返回错误，不强行结束，免得丢失用户没保存的内容。
-pub async fn quit(app: &Path, bundle_id: &str) -> Result<(), MacAppError> {
+/// 退出正在运行的应用。应用自己不肯退出时返回 [`MacAppError::WontQuit`]，不强行结束，
+/// 免得丢失用户没保存的内容；用户确认后再用 `force` 强行结束。
+pub async fn quit(app: &Path, bundle_id: &str, force: bool) -> Result<(), MacAppError> {
     if processes(app).await?.is_empty() {
         return Ok(());
     }
-    let (_, failed) = apps(bundle_id, "quit").await?;
-    if !failed.is_empty() {
-        kill("-TERM", &failed).await;
+    if !force {
+        let (_, failed) = apps(bundle_id, "quit").await?;
+        if !failed.is_empty() {
+            kill("-TERM", &failed).await;
+        }
+        let mut left = 5;
+        loop {
+            if wait_gone(app, 2).await? {
+                return Ok(());
+            }
+            if apps(bundle_id, "count").await?.0 == 0 {
+                break;
+            }
+            left -= 1;
+            if left == 0 {
+                return Err(MacAppError::WontQuit(app_label(app)));
+            }
+        }
     }
-    if wait_gone(app, 10).await? {
-        return Ok(());
-    }
-    if apps(bundle_id, "count").await?.0 > 0 {
-        return Err(MacAppError::WontQuit(app_label(app)));
-    }
-    // 主程序已经退出，剩下的是留在后台的辅助程序，用户看不到也关不掉
+    // 主程序已经退出（或者用户要求强行结束），剩下的是留在后台的辅助程序，用户看不到也关不掉
     for (signal, seconds) in [("-TERM", 5), ("-KILL", 5)] {
         kill(signal, &processes(app).await?).await;
         if wait_gone(app, seconds).await? {

@@ -390,10 +390,10 @@ pub async fn open_tool(tools: State<'_, Tools>, id: String) -> Result<(), ErrorI
 
 /// 退出正在运行的应用，之后才能更新或卸载。
 #[tauri::command]
-pub async fn quit_tool(tools: State<'_, Tools>, id: String) -> Result<(), ErrorInfo> {
+pub async fn quit_tool(tools: State<'_, Tools>, id: String, force: bool) -> Result<(), ErrorInfo> {
     let (engine, recipe) = (tools.engine()?, tools.find_installed(&id)?);
     let _job = tools.start()?;
-    Ok(engine.quit(&recipe).await?)
+    Ok(engine.quit(&recipe, force).await?)
 }
 
 #[tauri::command]

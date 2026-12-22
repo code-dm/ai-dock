@@ -64,6 +64,19 @@ test("下载中可以取消，取消后不显示错误", async () => {
   expect(within(doubao).queryByRole("alert")).toBeNull();
 });
 
+test("应用不肯退出时，用户再点一次才强制退出", async () => {
+  mock.running.add("kimi");
+  mock.stubborn.add("kimi");
+  const kimi = await card("Kimi");
+  click(kimi, "Kimi的更多操作");
+  fireEvent.click(within(kimi).getByRole("menuitem", { name: "卸载" }));
+  click(screen.getByRole("dialog", { name: "卸载 Kimi？" }), "卸载");
+  fireEvent.click(await within(kimi).findByRole("button", { name: "退出并卸载" }));
+  fireEvent.click(await within(kimi).findByRole("button", { name: "强制退出并卸载" }));
+  await within(kimi).findByText("已卸载");
+  expect(count("quit_tool")).toBe(2);
+});
+
 test("用户自己安装的工具可以打开，但不提供更新和卸载", async () => {
   const trae = await card("TRAE CN");
   within(trae).getByText(/不是通过 AIDock 安装的/);

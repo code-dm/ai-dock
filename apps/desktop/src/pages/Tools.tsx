@@ -10,7 +10,7 @@ import {
   type Tool,
 } from "../api";
 import { formatEta, formatSize } from "../format";
-import { useTasks, type Action, type Progress, type TaskQueue, type TaskState } from "../tasks";
+import { useTasks, type Action, type Progress, type Quit, type TaskQueue, type TaskState } from "../tasks";
 import { Dialog, ErrorText, Icon, Logo, Menu, type MenuItem } from "../ui";
 
 const GROUPS: { category: Category; title: string }[] = [
@@ -84,7 +84,7 @@ export function ToolsPage(props: {
                   task={tasks[tool.id]}
                   isMac={isMac}
                   onAsk={(action) => setPending({ tool, action })}
-                  onRun={(action, quitFirst) => queue.add(tool.id, action, quitFirst)}
+                  onRun={(action, quit) => queue.add(tool.id, action, quit)}
                   onCancel={() => void queue.cancel(tool.id)}
                   onDismiss={() => queue.dismiss(tool.id)}
                 />
@@ -135,7 +135,7 @@ function ToolCard(props: {
   task: TaskState | undefined;
   isMac: boolean;
   onAsk: (a: "install" | "uninstall") => void;
-  onRun: (a: Action, quitFirst?: boolean) => void;
+  onRun: (a: Action, quit?: Quit) => void;
   onCancel: () => void;
   onDismiss: () => void;
 }) {
@@ -205,11 +205,12 @@ function TaskView(props: {
   tool: Tool;
   task: TaskState;
   isMac: boolean;
-  onRun: (a: Action, quitFirst?: boolean) => void;
+  onRun: (a: Action, quit?: Quit) => void;
   onCancel: () => void;
   onDismiss: () => void;
 }) {
   const { task, tool } = props;
+  const next = task.action === "uninstall" ? "卸载" : "继续";
   switch (task.phase) {
     case "queued":
       return (
@@ -231,8 +232,10 @@ function TaskView(props: {
               知道了
             </button>
             {task.error.kind === "running" ? (
-              <button onClick={() => props.onRun(task.action, true)}>
-                退出并{task.action === "uninstall" ? "卸载" : "继续"}
+              <button onClick={() => props.onRun(task.action, "ask")}>退出并{next}</button>
+            ) : task.error.kind === "wont-quit" ? (
+              <button className="danger" onClick={() => props.onRun(task.action, "force")}>
+                强制退出并{next}
               </button>
             ) : (
               <button className="secondary" onClick={() => props.onRun(task.action)}>

@@ -34,7 +34,12 @@ enum Command {
     /// 打开已安装的工具
     Open { id: String },
     /// 退出正在运行的桌面应用（没保存的内容请先保存）
-    Quit { id: String },
+    Quit {
+        id: String,
+        /// 不等它保存，直接结束
+        #[arg(long)]
+        force: bool,
+    },
     /// 卸载一个通过 AIDock 安装的工具
     Uninstall { id: String },
     /// 校验清单文件
@@ -52,7 +57,7 @@ async fn main() -> ExitCode {
         Command::List => list().await,
         Command::Install { id } => install(&id).await,
         Command::Open { id } => open(&id).await,
-        Command::Quit { id } => quit(&id).await,
+        Command::Quit { id, force } => quit(&id, force).await,
         Command::Uninstall { id } => uninstall(&id).await,
         Command::Check { files } => check(&files),
     }
@@ -275,18 +280,21 @@ async fn open(id: &str) -> ExitCode {
     }
 }
 
-async fn quit(id: &str) -> ExitCode {
+async fn quit(id: &str, force: bool) -> ExitCode {
     let (engine, r) = match find(id, false).await {
         Ok(v) => v,
         Err(c) => return c,
     };
-    match engine.quit(&r).await {
+    match engine.quit(&r, force).await {
         Ok(()) => {
             println!("✓ {} 没有在运行了", r.name);
             ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("✗ {e}");
+            if e.kind() == ErrorKind::WontQuit {
+                eprintln!("  确定没有要保存的内容时，可以运行 aidock quit --force {id} 强制退出");
+            }
             ExitCode::FAILURE
         }
     }

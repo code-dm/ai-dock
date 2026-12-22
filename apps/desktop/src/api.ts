@@ -102,7 +102,7 @@ export interface Plan {
 }
 
 export interface ErrorInfo {
-  kind: "cancelled" | "running" | "network" | "space" | "busy" | "other";
+  kind: "cancelled" | "running" | "wont-quit" | "network" | "space" | "busy" | "other";
   message: string;
   detail: string | null;
 }
@@ -158,8 +158,8 @@ export const uninstall = (id: string, on: (e: EngineEvent) => void) =>
 /** 返回 false 表示已经开始安装，不能取消 */
 export const cancel = () => invoke<boolean>("cancel");
 export const openTool = (id: string) => invoke<void>("open_tool", { id });
-/** 退出正在运行的应用；它不肯退出时报错，kind 仍是 running */
-export const quitTool = (id: string) => invoke<void>("quit_tool", { id });
+/** 退出正在运行的应用；它不肯退出时报错（wont-quit），用户确认后可以用 force 强行结束 */
+export const quitTool = (id: string, force: boolean) => invoke<void>("quit_tool", { id, force });
 export const openHomepage = (id: string) => invoke<void>("open_homepage", { id });
 export const diagnose = () => invoke<Diagnosis>("diagnose");
 /** 返回给用户看的结果 */

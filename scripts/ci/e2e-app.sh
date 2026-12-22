@@ -27,7 +27,11 @@ for id in "$@"; do
   cat "$log"
   grep -q 正在运行 "$log" || fail "$id：运行时卸载，提示不对"
   start=$SECONDS
-  "$aidock" quit "$id"
+  # 有的应用收到退出请求也不退出（比如在等登录），列出它的进程便于排查，再强制退出
+  if ! "$aidock" quit "$id"; then
+    [ "${RUNNER_OS:-}" = Windows ] || ps -axo pid,ppid,comm | grep '/Applications/' || true
+    "$aidock" quit --force "$id"
+  fi
   echo "退出用时 $((SECONDS - start)) 秒"
   "$aidock" uninstall "$id"
   listed "$id" 未安装
