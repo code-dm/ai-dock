@@ -24,8 +24,7 @@ for id in "$@"; do
     # 有的应用（WorkBuddy）装完会自动启动：应当提示先退出，退出后能卸载
     grep -q 正在运行 "$log" || fail "$id：卸载失败"
     [ "${RUNNER_OS:-}" = Windows ] || fail "$id：不应在运行"
-    powershell -NoProfile -Command "Get-Process | Where-Object { \$_.Path -like \"\$env:LOCALAPPDATA\\Programs\\*\" } | Stop-Process -Force"
-    sleep 3
+    pwsh -NoProfile -File scripts/ci/stop-apps.ps1
     "$aidock" uninstall "$id"
   fi
   listed "$id" 未安装

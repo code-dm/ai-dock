@@ -2,7 +2,7 @@ name: CI
 
 # 私有仓库的 CI 按分钟计费，macOS 机器的倍率远高于 Linux 和 Windows，所以：
 # - 推送和 PR：只跑 Linux 和 Windows；只改文档时不跑
-# - 手动触发：全平台。改了 macOS 相关代码后、发版前都要跑一次：gh workflow run ci.yml
+# - 手动触发：默认全平台，加 -f scope=windows 只测 Windows（两者都测全部桌面应用）。改了 macOS 相关代码后、发版前都要跑一次：gh workflow run ci.yml
 on:
   push:
     branches: [main]
@@ -10,6 +10,12 @@ on:
   pull_request:
     paths-ignore: ["**.md"]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: 测试范围
+        type: choice
+        options: [all, windows]
+        default: all
 
 concurrency:
   # 手动触发的全平台测试单独分组，不会被之后的推送取消
@@ -56,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
+        os: ${{ fromJSON(inputs.scope == 'all' && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -105,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
+        os: ${{ fromJSON(inputs.scope == 'all' && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
