@@ -9,7 +9,7 @@
 //! * 看不懂的条目只跳过那一条，内置清单里有同名的就用内置的。
 //! * 更新失败不影响使用，继续用现有的。
 //!
-//! 没有内置公钥时，或者环境变量 `AIDOCK_CATALOG_URL` 设为 `off` 时，只用内置清单，不联网。
+//! 没有内置公钥或构建时没有给出域名（`AIDOCK_DOMAIN`）时，或者环境变量 `AIDOCK_CATALOG_URL` 设为 `off` 时，只用内置清单，不联网。
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -27,7 +27,8 @@ use crate::engine::Engine;
 use crate::recipe::RecipeError;
 use crate::state::{State, ToolState, now_secs};
 
-const DEFAULT_URL: &str = "https://dl.aidock.cn/aidock/catalog.json";
+/// 官网域名，发布时由 CI 给出。没有时不在线更新，避免连到不属于我们的域名。
+const DOMAIN: Option<&str> = option_env!("AIDOCK_DOMAIN");
 const FILE: &str = "catalog.json";
 /// 每个工具不到 2 KB，1 MB 足够放几百个。
 const MAX_SIZE: usize = 1024 * 1024;
@@ -211,15 +212,20 @@ pub struct Store {
 impl Store {
     pub fn new(home: &Path) -> Store {
         let var = std::env::var("AIDOCK_CATALOG_URL").ok();
-        let off = var.as_deref() == Some("off");
+        // 换地址不影响安全：清单仍然要用内置公钥验签
+        let url = var
+            .clone()
+            .filter(|u| u.starts_with("https://"))
+            .or_else(|| {
+                let domain = DOMAIN.filter(|d| !d.is_empty())?;
+                Some(format!("https://dl.{domain}/aidock/catalog.json"))
+            });
+        let off = var.as_deref() == Some("off") || url.is_none();
         Store {
             // 不放在 cache 目录：清理空间时不能丢，否则防回滚就失效了
             file: home.join(FILE),
             keys: if off { vec![] } else { builtin::catalog_keys() },
-            // 换地址不影响安全：清单仍然要用内置公钥验签
-            url: var
-                .filter(|u| u.starts_with("https://"))
-                .unwrap_or_else(|| DEFAULT_URL.into()),
+            url: url.unwrap_or_default(),
             builtin_version: builtin::BUILTIN_VERSION,
         }
     }

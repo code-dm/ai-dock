@@ -26,7 +26,7 @@ jobs:
         shell: bash
         env:
           # 清单上线以后，同时检查它能否验签、是否快要过期
-          CATALOG_URL: ${{ vars.CDN_PROVIDER != '' && format('{0}/catalog.json', vars.DOWNLOAD_BASE_URL || 'https://dl.aidock.cn/aidock') || '' }}
+          CATALOG_URL: ${{ vars.CDN_PROVIDER != '' && vars.SITE_DOMAIN != '' && format('https://dl.{0}/aidock/catalog.json', vars.SITE_DOMAIN) || '' }}
         run: |
           args=()
           if [ -n "$CATALOG_URL" ]; then args+=(--catalog-url "$CATALOG_URL"); fi

@@ -9,6 +9,7 @@
 //! * `sidecar [--target <triple>]`：构建内置到桌面应用里的 `aidock` 命令
 //! * `release-manifest`：为发布目录生成 `.sha256`、`LATEST`、`latest.json`
 //! * `site`：生成官网到 `dist/site`
+//! * `scripts`：生成发布用的安装脚本到 `dist/scripts`
 
 mod release;
 mod site;
@@ -90,7 +91,7 @@ enum Command {
         dir: PathBuf,
         #[arg(long)]
         version: String,
-        /// 发布目录对应的下载地址，例如 https://dl.aidock.cn/aidock
+        /// 发布目录对应的下载地址，例如 https://dl.example.com/aidock
         #[arg(long)]
         base_url: String,
         /// 更新说明
@@ -101,11 +102,9 @@ enum Command {
     Site {
         #[arg(long)]
         version: String,
-        #[arg(long, default_value = "https://dl.aidock.cn/aidock")]
-        base_url: String,
-        /// 安装脚本所在的地址
-        #[arg(long, default_value = "https://get.aidock.cn")]
-        get_url: String,
+        /// 官网域名；安装包在 dl.<域名>，安装脚本在 get.<域名>
+        #[arg(long)]
+        domain: String,
         /// ICP 备案号，显示在页面底部
         #[arg(long, default_value = "")]
         icp: String,
@@ -113,6 +112,19 @@ enum Command {
         #[arg(long)]
         release_dir: Option<PathBuf>,
         #[arg(long, default_value = "dist/site")]
+        out: PathBuf,
+    },
+    /// 生成发布用的安装脚本：填入域名和签名信息
+    Scripts {
+        #[arg(long)]
+        domain: String,
+        /// Apple Team ID；没有时 install.sh 拒绝安装
+        #[arg(long, default_value = "")]
+        team_id: String,
+        /// Windows 证书 Subject 中能识别我方的部分；没有时 install.ps1 拒绝安装
+        #[arg(long, default_value = "")]
+        subject: String,
+        #[arg(long, default_value = "dist/scripts")]
         out: PathBuf,
     },
 }
@@ -144,21 +156,25 @@ fn main() -> Result<()> {
         } => release::manifest(&dir, &version, &base_url, notes.as_deref()),
         Command::Site {
             version,
-            base_url,
-            get_url,
+            domain,
             icp,
             release_dir,
             out,
         } => {
             let options = site::Options {
                 version: &version,
-                base_url: &base_url,
-                get_url: &get_url,
+                domain: &domain,
                 icp: icp.trim(),
                 release_dir: release_dir.as_deref(),
             };
             site::build(&options, &load_recipes()?, &out)
         }
+        Command::Scripts {
+            domain,
+            team_id,
+            subject,
+            out,
+        } => release::scripts(&domain, &team_id, &subject, &out),
     }
 }
 

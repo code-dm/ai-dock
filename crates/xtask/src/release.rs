@@ -33,6 +33,71 @@ pub fn win_setup_name(version: &str) -> String {
     format!("AIDock_{version}_x64-setup.exe")
 }
 
+/// 域名会写进脚本和网页，只接受普通域名。
+pub fn check_domain(domain: &str) -> Result<()> {
+    let ok = domain.contains('.')
+        && domain.split('.').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    ensure!(
+        ok,
+        "域名应形如 example.com，不带 https:// 和路径：{domain:?}"
+    );
+    Ok(())
+}
+
+/// 生成发布用的安装脚本，并写出 `SHA256SUMS`。
+pub fn scripts(domain: &str, team_id: &str, subject: &str, out: &Path) -> Result<()> {
+    check_domain(domain)?;
+    ensure!(
+        team_id.chars().all(|c| c.is_ascii_alphanumeric()),
+        "Apple Team ID 只能包含字母和数字"
+    );
+    fs::create_dir_all(out)?;
+    let mut sums = String::new();
+    for name in ["install.sh", "install.ps1"] {
+        let src = Path::new("scripts").join(name);
+        let text =
+            fs::read_to_string(&src).with_context(|| format!("无法读取 {}", src.display()))?;
+        let text = fill_script(&text, domain, team_id, subject);
+        fs::write(out.join(name), &text)?;
+        sums.push_str(&format!("{}  {name}\n", hex(&Sha256::digest(&text))));
+    }
+    fs::write(out.join("SHA256SUMS"), &sums)?;
+    for (value, script) in [(team_id, "install.sh"), (subject, "install.ps1")] {
+        if value.is_empty() {
+            println!(
+                "::warning::没有签名信息：{script} 将拒绝安装（除非设置 AIDOCK_ALLOW_UNSIGNED=1）"
+            );
+        }
+    }
+    print!("{sums}");
+    Ok(())
+}
+
+/// 没有签名信息时保留占位符，脚本看到占位符会拒绝安装。
+fn fill_script(text: &str, domain: &str, team_id: &str, subject: &str) -> String {
+    let mut text = text.replace("__AIDOCK_DOMAIN__", domain);
+    if !team_id.is_empty() {
+        text = text.replace("__AIDOCK_TEAM_ID__", team_id);
+    }
+    if !subject.is_empty() {
+        // 写在 PowerShell 的单引号字符串里
+        text = text.replace(
+            "__AIDOCK_AUTHENTICODE_SUBJECT__",
+            &subject.replace('\'', "''"),
+        );
+    }
+    text
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// 构建 `aidock` 命令并放到 Tauri externalBin 期望的位置：`binaries/aidock-cli-<target>[.exe]`。
 pub fn sidecar(target: Option<String>) -> Result<()> {
     let target = match target {
@@ -193,6 +258,43 @@ fn is_semver(v: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn domain_is_checked() {
+        for ok in ["example.com", "ai-dock.example.cn"] {
+            assert!(check_domain(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "example",
+            "https://a.com",
+            "a.com/x",
+            "a.com;rm",
+            "-a.com",
+            "a..com",
+        ] {
+            assert!(check_domain(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn scripts_are_filled_in() {
+        let read = |name: &str| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            fs::read_to_string(root.join("scripts").join(name)).unwrap()
+        };
+        let sh = fill_script(&read("install.sh"), "example.com", "ABC123", "");
+        assert!(sh.contains(r#"DEFAULT_MIRROR="https://dl.example.com/aidock""#));
+        assert!(sh.contains(r#"EXPECTED_TEAM_ID="ABC123""#));
+        assert!(!sh.contains("__AIDOCK_DOMAIN__"));
+        let ps = fill_script(&read("install.ps1"), "example.com", "", "O=O'Neil");
+        assert!(ps.contains("$DefaultMirror = 'https://dl.example.com/aidock'"));
+        assert!(ps.contains("$ExpectedSubject = 'O=O''Neil'"));
+        assert!(!ps.contains("__AIDOCK_DOMAIN__"));
+        // 没有签名信息时保留占位符，脚本会拒绝安装
+        let ps = fill_script(&read("install.ps1"), "example.com", "", "");
+        assert!(ps.contains("'__AIDOCK_AUTHENTICODE_SUBJECT__'"));
+    }
 
     #[test]
     fn builds_manifest() {

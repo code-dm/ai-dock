@@ -1,13 +1,13 @@
 #!/bin/sh
 # AIDock macOS 安装脚本
 #
-#   curl -fsSL https://get.aidock.cn/install.sh | sh
-#   curl -fsSL https://get.aidock.cn/install.sh | sh -s -- --version 0.2.0
-#   curl -fsSL https://get.aidock.cn/install.sh | sh -s -- --uninstall [--purge]
+#   curl -fsSL https://get.__AIDOCK_DOMAIN__/install.sh | sh
+#   curl -fsSL https://get.__AIDOCK_DOMAIN__/install.sh | sh -s -- --version 0.2.0
+#   curl -fsSL https://get.__AIDOCK_DOMAIN__/install.sh | sh -s -- --uninstall [--purge]
 #
 # 选项：
 #   --version <x.y.z>   安装指定版本（默认最新）
-#   --mirror <url>      下载地址（默认 https://dl.aidock.cn/aidock，也可用环境变量 AIDOCK_MIRROR）
+#   --mirror <url>      下载地址（默认 https://dl.__AIDOCK_DOMAIN__/aidock，也可用环境变量 AIDOCK_MIRROR）
 #   --no-launch         安装后不自动打开
 #   --uninstall         卸载 AIDock
 #   --purge             与 --uninstall 一起使用：同时删除 ~/.aidock（包括 AIDock 安装的命令行工具）
@@ -21,8 +21,9 @@ set -eu
 
 # 发布时由 CI 替换为实际的 Apple Team ID；未替换时拒绝安装（开发测试可设 AIDOCK_ALLOW_UNSIGNED=1）。
 EXPECTED_TEAM_ID="__AIDOCK_TEAM_ID__"
-DEFAULT_MIRROR="https://dl.aidock.cn/aidock"
-SUPPORT_URL="https://aidock.cn/help"
+# 域名在发布时由 CI 填入（cargo xtask scripts）；没有填入时必须用 --mirror 指定下载地址。
+DEFAULT_MIRROR="https://dl.__AIDOCK_DOMAIN__/aidock"
+SUPPORT_URL="https://__AIDOCK_DOMAIN__/help"
 BUNDLE_ID="cn.aidock.desktop"
 APP_NAME="AIDock.app"
 MIN_MACOS_MAJOR=11
@@ -61,7 +62,7 @@ need() {
 }
 
 check_system() {
-    [ "$(uname -s)" = "Darwin" ] || die "这个脚本只用于 macOS。Windows 请在 PowerShell 中运行：irm https://get.aidock.cn/install.ps1 | iex"
+    [ "$(uname -s)" = "Darwin" ] || die "这个脚本只用于 macOS。Windows 请在 PowerShell 中运行：irm https://get.__AIDOCK_DOMAIN__/install.ps1 | iex"
     os_version=$(sw_vers -productVersion)
     os_major=${os_version%%.*}
     [ "$os_major" -ge "$MIN_MACOS_MAJOR" ] 2>/dev/null || die "AIDock 需要 macOS $MIN_MACOS_MAJOR 或更高版本，当前为 $os_version"
@@ -283,6 +284,9 @@ main() {
     if [ "$uninstall" -eq 1 ]; then
         do_uninstall "$purge"
     else
+        case "$mirror" in
+            *__AIDOCK_*) die "这个脚本还没有正式发布，请用 --mirror 指定下载地址" ;;
+        esac
         do_install "$version" "$mirror" "$launch"
     fi
 }

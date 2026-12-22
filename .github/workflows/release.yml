@@ -40,7 +40,10 @@ jobs:
         env:
           TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
           HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          SITE_DOMAIN: ${{ vars.SITE_DOMAIN }}
         run: |
+          # 安装命令、下载和更新地址都由它推出。必须是自己的域名，否则等于让用户运行别人服务器上的脚本
+          [ -n "$SITE_DOMAIN" ] || { echo "::error::缺少 Variable SITE_DOMAIN（见 docs/release.md）"; exit 1; }
           [ -n "$TAURI_UPDATER_PUBKEY" ] || { echo "::error::缺少 Variable TAURI_UPDATER_PUBKEY（见 docs/release.md）"; exit 1; }
           [ "$HAS_UPDATER_KEY" = "true" ] || { echo "::error::缺少 Secret TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
 
@@ -53,6 +56,7 @@ jobs:
       AIDOCK_BUILTIN_CATALOG_VERSION: ${{ needs.prepare.outputs.catalog_version }}
       # 后台地址；没有配置时，客服、统计、灰度更新等功能关闭
       AIDOCK_API_URL: ${{ vars.API_BASE_URL }}
+      AIDOCK_DOMAIN: ${{ vars.SITE_DOMAIN }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -91,7 +95,7 @@ jobs:
           done
           pnpm tauri build --target universal-apple-darwin \
             --config src-tauri/tauri.release.conf.json \
-            --config "$(jq -nc --arg k "$UPDATER_PUBKEY" '{plugins:{updater:{pubkey:$k}}}')"
+            --config "$(jq -nc --arg k "$UPDATER_PUBKEY" --arg u "https://dl.$AIDOCK_DOMAIN/aidock/latest.json" '{plugins:{updater:{pubkey:$k,endpoints:[$u]}}}')"
       - name: 检查产物并整理
         run: |
           b=target/universal-apple-darwin/release/bundle
@@ -127,6 +131,7 @@ jobs:
       AIDOCK_BUILTIN_CATALOG_VERSION: ${{ needs.prepare.outputs.catalog_version }}
       # 后台地址；没有配置时，客服、统计、灰度更新等功能关闭
       AIDOCK_API_URL: ${{ vars.API_BASE_URL }}
+      AIDOCK_DOMAIN: ${{ vars.SITE_DOMAIN }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -152,7 +157,7 @@ jobs:
           # 云端 HSM 签名命令，%1 为待签名文件；未配置时构建未签名的包（只能用于内部测试）
           WINDOWS_SIGN_COMMAND: ${{ vars.WINDOWS_SIGN_COMMAND }}
         run: |
-          $extra = @{ plugins = @{ updater = @{ pubkey = $env:UPDATER_PUBKEY } } }
+          $extra = @{ plugins = @{ updater = @{ pubkey = $env:UPDATER_PUBKEY; endpoints = @("https://dl.$env:AIDOCK_DOMAIN/aidock/latest.json") } } }
           if ($env:WINDOWS_SIGN_COMMAND) { $extra.bundle = @{ windows = @{ signCommand = $env:WINDOWS_SIGN_COMMAND } } }
           # 写成文件再传路径：PowerShell 调用 pnpm 时会吃掉命令行参数里 JSON 的双引号
           $extraFile = Join-Path $env:RUNNER_TEMP 'tauri.extra.json'
@@ -193,7 +198,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
-      BASE_URL: ${{ vars.DOWNLOAD_BASE_URL || 'https://dl.aidock.cn/aidock' }}
+      DOMAIN: ${{ vars.SITE_DOMAIN }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -203,33 +208,19 @@ jobs:
           path: dist/release
           merge-multiple: true
       - name: 生成 LATEST、latest.json、.sha256
-        run: cargo xtask release-manifest --dir dist/release --version "$VERSION" --base-url "$BASE_URL"
+        run: cargo xtask release-manifest --dir dist/release --version "$VERSION" --base-url "https://dl.$DOMAIN/aidock"
       - name: 生成发布用的安装脚本
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           AUTHENTICODE_SUBJECT: ${{ vars.WINDOWS_CERT_SUBJECT }}
         run: |
-          mkdir -p dist/scripts
-          if [ -n "$APPLE_TEAM_ID" ]; then
-            sed "s/__AIDOCK_TEAM_ID__/$APPLE_TEAM_ID/" scripts/install.sh > dist/scripts/install.sh
-          else
-            echo "::warning::未配置 APPLE_TEAM_ID：install.sh 将拒绝安装（除非设置 AIDOCK_ALLOW_UNSIGNED=1）"
-            cp scripts/install.sh dist/scripts/install.sh
-          fi
-          if [ -n "$AUTHENTICODE_SUBJECT" ]; then
-            # Subject 中可能含有 /、& 等字符，用 python 做字面替换
-            python3 -c 'import os,sys; s=open("scripts/install.ps1",encoding="utf-8").read(); open("dist/scripts/install.ps1","w",encoding="utf-8",newline="").write(s.replace("__AIDOCK_AUTHENTICODE_SUBJECT__", os.environ["AUTHENTICODE_SUBJECT"].replace("'"'"'","'"'"''"'"'")))'
-          else
-            echo "::warning::未配置 WINDOWS_CERT_SUBJECT：install.ps1 将拒绝安装（除非设置 AIDOCK_ALLOW_UNSIGNED=1）"
-            cp scripts/install.ps1 dist/scripts/install.ps1
-          fi
-          (cd dist/scripts && sha256sum install.sh install.ps1 | tee SHA256SUMS)
+          cargo xtask scripts --domain "$DOMAIN" --team-id "$APPLE_TEAM_ID" --subject "$AUTHENTICODE_SUBJECT"
           find dist -type f | sort
       - name: 生成官网
         env:
           SITE_ICP: ${{ vars.SITE_ICP }}
         run: >-
-          cargo xtask site --version "$VERSION" --base-url "$BASE_URL" --icp "$SITE_ICP"
+          cargo xtask site --version "$VERSION" --domain "$DOMAIN" --icp "$SITE_ICP"
           --release-dir dist/release --out dist/site
       - uses: actions/upload-artifact@v4
         with:
@@ -247,7 +238,7 @@ jobs:
         run: |
           # TODO(M1)：选定阿里云 OSS 或腾讯云 COS 后实现上传：
           #   dist/release/*     → <bucket>/aidock/
-          #   dist/scripts/*     → get.aidock.cn 根目录（Content-Type: text/plain; charset=utf-8）
+          #   dist/scripts/*     → get.<域名> 根目录（Content-Type: text/plain; charset=utf-8）
           #   dist/site/*        → 官网域名根目录
           # latest.json、LATEST 和官网应最后上传，避免用户拿到新版本号时安装包还没传完。
           echo "::error::CDN 上传尚未实现（CDN_PROVIDER=${{ vars.CDN_PROVIDER }}）"

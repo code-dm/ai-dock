@@ -1,11 +1,11 @@
 # AIDock Windows 安装脚本（兼容 Windows PowerShell 5.1 与 PowerShell 7）
 #
-#   irm https://get.aidock.cn/install.ps1 | iex
-#   cmd 中：powershell -ExecutionPolicy Bypass -c "irm https://get.aidock.cn/install.ps1 | iex"
+#   irm https://get.__AIDOCK_DOMAIN__/install.ps1 | iex
+#   cmd 中：powershell -ExecutionPolicy Bypass -c "irm https://get.__AIDOCK_DOMAIN__/install.ps1 | iex"
 #
 # 带参数运行：
-#   & ([scriptblock]::Create((irm https://get.aidock.cn/install.ps1))) -Version 0.2.0
-#   & ([scriptblock]::Create((irm https://get.aidock.cn/install.ps1))) -Uninstall [-Purge]
+#   & ([scriptblock]::Create((irm https://get.__AIDOCK_DOMAIN__/install.ps1))) -Version 0.2.0
+#   & ([scriptblock]::Create((irm https://get.__AIDOCK_DOMAIN__/install.ps1))) -Uninstall [-Purge]
 #
 # 也可以用环境变量：AIDOCK_VERSION、AIDOCK_MIRROR。
 #
@@ -43,8 +43,9 @@ function Invoke-AIDockInstaller {
 
     # 发布时由 CI 替换为我方代码签名证书的 Subject；未替换时拒绝安装（开发测试可设 AIDOCK_ALLOW_UNSIGNED=1）。
     $ExpectedSubject = '__AIDOCK_AUTHENTICODE_SUBJECT__'
-    $DefaultMirror = 'https://dl.aidock.cn/aidock'
-    $SupportUrl = 'https://aidock.cn/help'
+    # 域名在发布时由 CI 填入（cargo xtask scripts）；没有填入时必须用 -Mirror 指定下载地址
+    $DefaultMirror = 'https://dl.__AIDOCK_DOMAIN__/aidock'
+    $SupportUrl = 'https://__AIDOCK_DOMAIN__/help'
     $MinBuild = 17763          # Windows 10 1809
     $MinBuildArm64 = 22000     # Windows 11：ARM 电脑运行 x64 程序需要 Windows 11
     $AppExe = 'AIDock.exe'
@@ -77,7 +78,7 @@ function Invoke-AIDockInstaller {
 
     function Test-System {
         if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
-            Fail '这个脚本只用于 Windows。macOS 请在终端中运行：curl -fsSL https://get.aidock.cn/install.sh | sh'
+            Fail '这个脚本只用于 Windows。macOS 请在终端中运行：curl -fsSL https://get.__AIDOCK_DOMAIN__/install.sh | sh'
         }
         if ($PSVersionTable.PSVersion.Major -lt 5) {
             Fail "需要 PowerShell 5.1 或更高版本，当前为 $($PSVersionTable.PSVersion)"
@@ -213,6 +214,7 @@ function Invoke-AIDockInstaller {
     function Install-AIDock {
         Test-System
         if (-not $Mirror) { $Mirror = $DefaultMirror }
+        if ($Mirror.Contains('__AIDOCK_')) { Fail '这个脚本还没有正式发布，请用 -Mirror 指定下载地址' }
         $Mirror = $Mirror.TrimEnd('/')
         if (-not $Mirror.StartsWith('https://')) { Fail "下载地址必须使用 https：$Mirror" }
 

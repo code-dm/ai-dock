@@ -80,7 +80,7 @@ TEST_DATABASE_URL=postgres://<用户>:<密码>@localhost:5432/postgres cargo tes
 ## 官网
 
 ```bash
-cargo xtask site --version 0.1.0                          # 生成到 dist/site
+cargo xtask site --version 0.1.0 --domain example.com                          # 生成到 dist/site
 python3 -m http.server -d dist/site 4173                  # 打开 http://localhost:4173
 ```
 
@@ -90,10 +90,10 @@ python3 -m http.server -d dist/site 4173                  # 打开 http://localh
 ## 安装 AIDock
 
 ```bash
-curl -fsSL https://get.aidock.cn/install.sh | sh        # macOS
+curl -fsSL https://get.<域名>/install.sh | sh        # macOS
 ```
 ```powershell
-irm https://get.aidock.cn/install.ps1 | iex              # Windows
+irm https://get.<域名>/install.ps1 | iex              # Windows
 ```
 
 - 两个脚本的约定和 `crates/aidock-core/src/paths.rs` 保持一致：

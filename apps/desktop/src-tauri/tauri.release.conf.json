@@ -6,7 +6,7 @@
   },
   "plugins": {
     "updater": {
-      "endpoints": ["https://dl.aidock.cn/aidock/latest.json"],
+      "endpoints": ["https://dl.example.invalid/aidock/latest.json"],
       "pubkey": "",
       "windows": {
         "installMode": "passive"

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use aidock_types::Recipe;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use crate::release;
@@ -18,10 +18,8 @@ const ASSETS: [&str; 4] = ["style.css", "main.js", "icon.png", "app.png"];
 
 pub struct Options<'a> {
     pub version: &'a str,
-    /// 安装包的下载根地址，例如 `https://dl.aidock.cn/aidock`。
-    pub base_url: &'a str,
-    /// 安装脚本所在的地址，例如 `https://get.aidock.cn`。
-    pub get_url: &'a str,
+    /// 官网域名。安装包在 `https://dl.<域名>/aidock`，安装脚本在 `https://get.<域名>`。
+    pub domain: &'a str,
     /// ICP 备案号；中国内地的网站必须在页面底部显示。
     pub icp: &'a str,
     /// 发布目录；给出时检查安装包是否齐全，并显示大小。
@@ -29,9 +27,7 @@ pub struct Options<'a> {
 }
 
 pub fn build(o: &Options, recipes: &[Recipe], out: &Path) -> Result<()> {
-    for (name, url) in [("base-url", o.base_url), ("get-url", o.get_url)] {
-        ensure!(url.starts_with("https://"), "{name} 必须以 https:// 开头");
-    }
+    release::check_domain(o.domain)?;
     let vars = variables(o, recipes)?;
     for page in PAGES {
         let src = Path::new(SRC).join(page);
@@ -54,7 +50,7 @@ pub fn build(o: &Options, recipes: &[Recipe], out: &Path) -> Result<()> {
 type Vars = Vec<(&'static str, String)>;
 
 fn variables(o: &Options, recipes: &[Recipe]) -> Result<Vars> {
-    let base = o.base_url.trim_end_matches('/');
+    let base = format!("https://dl.{}/aidock", o.domain);
     let v = o.version;
     let (mac, win) = (release::dmg_name(v), release::win_setup_name(v));
     let size = |name: &str| -> Result<String> {
@@ -78,7 +74,7 @@ fn variables(o: &Options, recipes: &[Recipe]) -> Result<Vars> {
         ("WIN_SIZE", size(&win)?),
         ("MAC_URL", escape(&format!("{base}/v{v}/{mac}"))),
         ("WIN_URL", escape(&format!("{base}/v{v}/{win}"))),
-        ("GET_URL", escape(o.get_url.trim_end_matches('/'))),
+        ("GET_URL", format!("https://get.{}", o.domain)),
         ("ICP", icp),
         ("TOOLS", tools(recipes)),
         ("CONTACT", contact(&serde_json::from_str(&support)?)),
@@ -179,8 +175,7 @@ mod tests {
         let recipes = crate::load_recipes().unwrap();
         let mut o = Options {
             version: "1.2.3",
-            base_url: "https://dl.example.com/aidock/",
-            get_url: "https://get.example.com",
+            domain: "example.com",
             icp: "测试ICP备1号",
             release_dir: None,
         };
