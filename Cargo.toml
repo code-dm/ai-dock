@@ -4,6 +4,7 @@ members = [
     "crates/aidock-types",
     "crates/aidock-core",
     "crates/aidock-cli",
+    "crates/aidock-server",
     "crates/xtask",
     "apps/desktop/src-tauri",
 ]
@@ -13,6 +14,7 @@ default-members = [
     "crates/aidock-types",
     "crates/aidock-core",
     "crates/aidock-cli",
+    "crates/aidock-server",
     "crates/xtask",
 ]
 
