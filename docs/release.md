@@ -12,6 +12,7 @@
 | `WINDOWS_SIGN_COMMAND` | Variable | 云端 HSM 签名命令，`%1` 表示待签名的文件 | 构建未签名的包 |
 | `WINDOWS_CERT_SUBJECT` | Variable | 证书 Subject 中能唯一识别我方的部分，会写进 `install.ps1` | 脚本拒绝安装 |
 | `DOWNLOAD_BASE_URL` | Variable | 下载根地址，默认 `https://dl.aidock.cn/aidock` | 使用默认值 |
+| `SITE_ICP` | Variable | 官网底部显示的 ICP 备案号 | 不显示（内地网站必须显示） |
 | `API_BASE_URL` | Variable | 后台地址，例如 `https://api.example.com/api/v1`，会写进应用。必须是你自己的域名 | 不连后台：用内置客服信息，不统计，更新读 `latest.json`（不能灰度） |
 | `AIDOCK_CATALOG_KEY` | Secret | 工具清单的签名私钥，见[发布工具清单](#发布工具清单) | 不发布在线清单 |
 | `CDN_PROVIDER` | Variable | 设置后上传到国内 CDN（上传步骤尚未实现） | 只发布到 GitHub Release；清单只保存为产物 |
@@ -102,6 +103,7 @@ GitHub 的机器在境外，偶尔会连不上国内服务器。先重新运行�
 
 - `install.ps1` 必须以 `Content-Type: text/plain; charset=utf-8` 提供，否则 Windows PowerShell 5.1 会把中文显示成乱码。
 - `install.sh` 和 `install.ps1` 放在 `https://get.aidock.cn/` 根目录下。
+- 官网是运行产物 `site`，整体放在官网域名的根目录下，和 `latest.json` 一起最后上传。
 - `LATEST` 和 `latest.json` 要**最后**上传，并设置较短的缓存时间（例如 60 秒）。
 - `catalog.json`（工具清单）也要设置较短的缓存时间，否则紧急下线不能及时生效。
 - 带版本号的目录 `v<版本>/` 可以长期缓存。

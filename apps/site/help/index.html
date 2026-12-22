@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>安装帮助 - AIDock</title>
+<meta name="description" content="怎么打开终端、安装时被系统拦住怎么办、怎么卸载 AIDock。">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+<script src="/main.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <nav class="wrap nav" aria-label="主导航">
+    <a class="brand" href="/">AIDock</a>
+    <a href="/">回到下载</a>
+  </nav>
+</header>
+<main class="wrap doc">
+  <h1>安装帮助</h1>
+  <p>已经装好 AIDock、但某个工具装不上？先打开 AIDock 里的“诊断”，它会告诉你是哪里的问题。</p>
+{{CONTACT}}
+  <h2 id="terminal-mac">在 macOS 上用一行命令安装</h2>
+  <ol>
+    <li>按 <kbd>Command</kbd> + <kbd>空格</kbd>，输入“终端”，按回车打开。</li>
+    <li>复制下面这行，粘贴到终端窗口里，按回车。
+      <div class="cmd"><code>curl -fsSL {{GET_URL}}/install.sh | sh</code><button type="button" class="copy" hidden>复制</button></div></li>
+    <li>等到显示安装完成，AIDock 会自动打开。</li>
+  </ol>
+
+  <h2 id="terminal-windows">在 Windows 上用一行命令安装</h2>
+  <ol>
+    <li>点“开始”，输入 <kbd>PowerShell</kbd>，点“Windows PowerShell”。不需要用管理员身份运行。</li>
+    <li>复制下面这行，在窗口里点右键粘贴，按回车。
+      <div class="cmd"><code>irm {{GET_URL}}/install.ps1 | iex</code><button type="button" class="copy" hidden>复制</button></div></li>
+    <li>等到显示安装完成，AIDock 会自动打开。</li>
+  </ol>
+  <p>如果打开的是“命令提示符”（cmd），请改用这一行：</p>
+  <div class="cmd"><code>powershell -ExecutionPolicy Bypass -c "irm {{GET_URL}}/install.ps1 | iex"</code><button type="button" class="copy" hidden>复制</button></div>
+
+  <h2 id="blocked">安装时被系统拦住</h2>
+  <h3>Windows 提示“Windows 已保护你的电脑”</h3>
+  <p>新发布的软件下载的人还不多时，可能出现这个提示。先确认安装包是从本站下载的，再点“更多信息”，核对发布者，然后点“仍要运行”。发布者显示“未知”时不要运行，请重新下载。</p>
+  <h3>macOS 提示无法打开，或者来自身份不明的开发者</h3>
+  <p>说明文件可能不完整，或者不是从本站下载的。请删掉它，从本站重新下载，不要绕过这个提示。</p>
+  <h3>安全软件弹出警告</h3>
+  <p>先不要关闭安全软件。请核对文件是否从本站下载（见下面的校验方法），并把警告的截图发给客服。</p>
+
+  <h2 id="failed">下载或安装失败</h2>
+  <ul>
+    <li>换一个网络再试，比如手机热点。公司网络可能会拦截下载。</li>
+    <li>一行命令失败时，改用安装包；安装包下载不动时，改用一行命令。</li>
+    <li>macOS 需要 11 或更高版本，Windows 需要 10 或 11。</li>
+  </ul>
+
+  <h2 id="verify">核对下载的文件</h2>
+  <p>下载后的 SHA-256 应该和下面文件里的一致：</p>
+  <ul>
+    <li><a href="{{MAC_URL}}.sha256">macOS 安装包的校验值</a>，在终端里运行 <code>shasum -a 256 文件名</code> 对比</li>
+    <li><a href="{{WIN_URL}}.sha256">Windows 安装包的校验值</a>，在 PowerShell 里运行 <code>Get-FileHash 文件名</code> 对比</li>
+  </ul>
+
+  <h2 id="uninstall">卸载 AIDock</h2>
+  <p>卸载 AIDock 不会删除已经装好的桌面应用。要一起删除的，请先在 AIDock 里卸载它们。</p>
+  <ul>
+    <li>Windows：打开“设置 → 应用”，找到 AIDock，点“卸载”。</li>
+    <li>macOS：把“应用程序”里的 AIDock 拖到废纸篓。用一行命令安装的，运行：
+      <div class="cmd"><code>curl -fsSL {{GET_URL}}/install.sh | sh -s -- --uninstall</code><button type="button" class="copy" hidden>复制</button></div></li>
+  </ul>
+  <p class="sr" role="status" id="copied"></p>
+</main>
+<footer class="wrap foot"><p>{{ICP}}</p></footer>
+</body>
+</html>

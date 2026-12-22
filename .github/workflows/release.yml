@@ -225,6 +225,16 @@ jobs:
           fi
           (cd dist/scripts && sha256sum install.sh install.ps1 | tee SHA256SUMS)
           find dist -type f | sort
+      - name: 生成官网
+        env:
+          SITE_ICP: ${{ vars.SITE_ICP }}
+        run: >-
+          cargo xtask site --version "$VERSION" --base-url "$BASE_URL" --icp "$SITE_ICP"
+          --release-dir dist/release --out dist/site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist/site
       - name: 创建 GitHub Release（草稿）
         env:
           GH_TOKEN: ${{ github.token }}
@@ -238,6 +248,7 @@ jobs:
           # TODO(M1)：选定阿里云 OSS 或腾讯云 COS 后实现上传：
           #   dist/release/*     → <bucket>/aidock/
           #   dist/scripts/*     → get.aidock.cn 根目录（Content-Type: text/plain; charset=utf-8）
-          # latest.json 与 LATEST 应最后上传，避免用户拿到新版本号时安装包还没传完。
+          #   dist/site/*        → 官网域名根目录
+          # latest.json、LATEST 和官网应最后上传，避免用户拿到新版本号时安装包还没传完。
           echo "::error::CDN 上传尚未实现（CDN_PROVIDER=${{ vars.CDN_PROVIDER }}）"
           exit 1

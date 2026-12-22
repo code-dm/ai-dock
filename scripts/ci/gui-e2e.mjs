@@ -1,4 +1,4 @@
-// CI 用：在 Windows 上操作真正的 AIDock 窗口（通过 WebView2 的调试端口），真实安装 Kimi 再卸载。
+// CI 用：在 Windows 上操作真正的 AIDock 窗口（通过 WebView2 的调试端口，构建时由 ci.yml 打开），真实安装 Kimi 再卸载。
 // 会改动所在的电脑，只在 CI 的临时机器上运行。用法：node gui-e2e.mjs <AIDock.exe> <截图目录>
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -10,22 +10,7 @@ const PORT = 9333;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pwsh = (...args) => execFileSync("pwsh", ["-NoProfile", ...args], { encoding: "utf8" });
 
-// 打开 WebView2 的调试端口。环境变量和注册表两种方式都是微软文档里的，有的环境只认其中一种
-const DEBUG_ARGS = `--remote-debugging-port=${PORT}`;
-pwsh(
-  "-Command",
-  `$k = 'HKCU:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'
-   New-Item -Force $k | Out-Null
-   Set-ItemProperty $k -Name 'AIDock.exe' -Value '${DEBUG_ARGS}'`,
-);
-
-const app = spawn(exe, [], {
-  stdio: "inherit",
-  env: {
-    ...process.env,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: DEBUG_ARGS,
-  },
-});
+const app = spawn(exe, [], { stdio: "inherit" });
 let exitCode = null;
 app.on("exit", (c) => (exitCode = c));
 

@@ -22,6 +22,7 @@ crates/
   xtask/          开发与发布工具：生成 Schema、校验清单、密钥、签名清单、sidecar、发布清单
 apps/desktop/     Tauri 2 + React 桌面应用（只在 macOS / Windows 上构建）
 apps/admin/       管理后台页面（React + Ant Design）
+apps/site/        官网：下载、一行命令、安装帮助（静态页面，由 `cargo xtask site` 填入版本和工具列表）
 deploy/           后台的 Docker Compose 部署配置
 scripts/          一行命令安装脚本 install.sh（macOS）和 install.ps1（Windows），以及测试
 docs/release.md   发布流程，以及需要配置的证书和密钥
@@ -75,6 +76,16 @@ TEST_DATABASE_URL=postgres://<用户>:<密码>@localhost:5432/postgres cargo tes
 - 服务端**没有清单签名私钥**，`/api/v1/catalog` 只是原样返回已签名的文件。
 - 后台配置没有签名，所以只能影响显示，不能影响下载地址和安装方式。
 - 已发布的迁移文件（`crates/aidock-server/migrations/`）不能修改，要改表结构就新增一个。
+
+## 官网
+
+```bash
+cargo xtask site --version 0.1.0                          # 生成到 dist/site
+python3 -m http.server -d dist/site 4173                  # 打开 http://localhost:4173
+```
+
+- 工具列表取自 `recipes/`，客服信息取自 `apps/desktop/src/support.json`，都不用在页面里重复填写。
+- 界面改版后，记得更新截图 `apps/site/app.png`（1080×720 的工具列表）。
 
 ## 安装 AIDock
 

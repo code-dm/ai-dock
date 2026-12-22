@@ -1,0 +1,424 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --ink: #14181f;
+  --muted: #566072;
+  --line: #dde1e8;
+  --band: #1f55d6;
+  --band-soft: #cfdcfb;
+  --link: #1d4fd0;
+  --card: #fff;
+  --card-ink: #14181f;
+  --card-muted: #566072;
+  --term: #10141c;
+  --term-ink: #e9edf5;
+  font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b;
+    --ink: #eceff5;
+    --muted: #a2abbb;
+    --line: #2c323d;
+    --band: #173c95;
+    --band-soft: #c3d2f7;
+    --link: #8fb1ff;
+    --card: #1c212a;
+    --card-ink: #eceff5;
+    --card-muted: #a2abbb;
+    --term: #0a0c11;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+body {
+  margin: 0;
+}
+
+.wrap {
+  max-width: 1080px;
+  margin-inline: auto;
+  padding-inline: 24px;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+a {
+  color: var(--link);
+  text-underline-offset: 3px;
+}
+
+:focus-visible {
+  outline: 3px solid #7aa2ff;
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* 首屏 */
+.hero {
+  background: var(--band);
+  color: #fff;
+  padding-bottom: 190px;
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 68px;
+}
+
+.hero .nav a {
+  color: #fff;
+}
+
+.nav .brand {
+  font-size: 20px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.hero h1 {
+  font-size: clamp(34px, 5.6vw, 60px);
+  font-weight: 800;
+  line-height: 1.18;
+  margin: 44px 0 16px;
+}
+
+.lede {
+  max-width: 34em;
+  margin: 0 0 32px;
+  font-size: 18px;
+  color: var(--band-soft);
+}
+
+.switch {
+  display: inline-flex;
+  padding: 4px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.switch button {
+  font: inherit;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: #fff;
+  cursor: pointer;
+}
+
+.switch button[aria-pressed="true"] {
+  background: #fff;
+  color: #1a47b8;
+}
+
+.phone {
+  margin: 0 0 16px;
+  font-weight: 600;
+}
+
+[data-show="macos"] [data-os="windows"],
+[data-show="windows"] [data-os="macos"] {
+  display: none;
+}
+
+.ways {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.way {
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--card-ink);
+}
+
+.way h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.way p {
+  margin: 0 0 18px;
+}
+
+.way .meta {
+  margin: 12px 0 0;
+}
+
+.meta {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.button {
+  display: grid;
+  place-items: center;
+  min-height: 52px;
+  margin-top: auto;
+  border-radius: 10px;
+  background: #1f55d6;
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.button:hover {
+  background: #1846b8;
+}
+
+.cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  margin-top: auto;
+  padding: 6px 6px 6px 16px;
+  border-radius: 10px;
+  background: var(--term);
+  color: var(--term-ink);
+}
+
+.cmd code {
+  flex: 1;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.copy {
+  flex-shrink: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  cursor: pointer;
+}
+
+.copy:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+code,
+kbd {
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+}
+
+/* 界面截图与步骤 */
+.show {
+  margin-top: -150px;
+}
+
+.show img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(12, 24, 60, 0.22);
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px;
+  margin: 40px 0 0;
+  padding-left: 1.2em;
+  color: var(--muted);
+}
+
+.steps li::marker {
+  color: var(--link);
+  font-weight: 700;
+}
+
+.steps strong {
+  display: block;
+  color: var(--ink);
+}
+
+.title {
+  margin: 88px 0 24px;
+  font-size: 30px;
+}
+
+.tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 40px;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.tools li {
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+
+.tools h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.tools p {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+
+.tools .note {
+  font-size: 14px;
+}
+
+.trust dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px 40px;
+  margin: 0;
+}
+
+dt {
+  font-weight: 700;
+}
+
+.trust dd {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.foot {
+  margin-top: 88px;
+  padding-block: 24px 40px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.foot p {
+  margin: 0 0 4px;
+}
+
+/* 帮助页 */
+.bar {
+  border-bottom: 1px solid var(--line);
+}
+
+.bar .brand {
+  color: var(--ink);
+}
+
+.doc {
+  max-width: 760px;
+}
+
+.doc h1 {
+  margin: 48px 0 12px;
+  font-size: 36px;
+}
+
+.doc h2 {
+  margin: 52px 0 12px;
+  font-size: 24px;
+  scroll-margin-top: 16px;
+}
+
+.doc h3 {
+  margin: 28px 0 4px;
+  font-size: 17px;
+}
+
+.doc li {
+  margin-bottom: 10px;
+}
+
+.doc .cmd {
+  margin-top: 10px;
+}
+
+.doc p > code,
+.doc li > code,
+kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 0.88em;
+}
+
+.contact {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 20px;
+  margin: 24px 0 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.contact dd {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .ways,
+  .tools,
+  .trust dl,
+  .steps {
+    grid-template-columns: 1fr;
+  }
+  .steps {
+    gap: 16px;
+  }
+  .hero {
+    padding-bottom: 90px;
+  }
+  .hero h1 {
+    margin-top: 24px;
+  }
+  .show {
+    margin-top: -60px;
+  }
+  .title {
+    margin-top: 60px;
+  }
+}

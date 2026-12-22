@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>AIDock：帮你把 AI 工具装好</title>
+<meta name="description" content="AIDock 帮你在 macOS 和 Windows 上安装 ChatGPT、豆包、Kimi、WorkBuddy、TRAE、Claude Code 等 AI 工具。选一个，点安装，剩下的交给它。">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+<script src="/main.js" defer></script>
+</head>
+<body>
+<header class="hero">
+  <nav class="wrap nav" aria-label="主导航">
+    <a class="brand" href="/">AIDock</a>
+    <a href="/help/">安装帮助</a>
+  </nav>
+  <div class="wrap">
+    <h1>想用哪个 AI 工具，<br>点一下就装好</h1>
+    <p class="lede">不用找官网，不用配环境。AIDock 从官方渠道下载，检查签名，再帮你装到电脑上。</p>
+
+    <div class="switch" role="group" aria-label="选择你的电脑" hidden>
+      <button type="button" data-pick="macos">macOS</button>
+      <button type="button" data-pick="windows">Windows</button>
+    </div>
+    <p class="phone" hidden>AIDock 要装在电脑上。请在电脑的浏览器里打开这个网址。</p>
+
+    <section class="ways" data-os="macos" aria-label="在 macOS 上安装">
+      <div class="way">
+        <h2>下载安装包</h2>
+        <p>打开后，把 AIDock 拖进“应用程序”文件夹。</p>
+        <a class="button" href="{{MAC_URL}}">下载 macOS 版</a>
+        <p class="meta">版本 {{VERSION}}{{MAC_SIZE}}，macOS 11 或更高，Apple 芯片和 Intel 都能用</p>
+      </div>
+      <div class="way">
+        <h2>用一行命令安装</h2>
+        <p>打开“终端”，粘贴后按回车。<a href="/help/#terminal-mac">终端在哪？</a></p>
+        <div class="cmd">
+          <code>curl -fsSL {{GET_URL}}/install.sh | sh</code>
+          <button type="button" class="copy" hidden>复制</button>
+        </div>
+        <p class="meta">装的是同一个 AIDock，装好后自动打开</p>
+      </div>
+    </section>
+
+    <section class="ways" data-os="windows" aria-label="在 Windows 上安装">
+      <div class="way">
+        <h2>下载安装包</h2>
+        <p>双击打开，按提示点“下一步”。</p>
+        <a class="button" href="{{WIN_URL}}">下载 Windows 版</a>
+        <p class="meta">版本 {{VERSION}}{{WIN_SIZE}}，Windows 10 或 11</p>
+      </div>
+      <div class="way">
+        <h2>用一行命令安装</h2>
+        <p>打开 PowerShell，粘贴后按回车。<a href="/help/#terminal-windows">PowerShell 在哪？</a></p>
+        <div class="cmd">
+          <code>irm {{GET_URL}}/install.ps1 | iex</code>
+          <button type="button" class="copy" hidden>复制</button>
+        </div>
+        <p class="meta">装的是同一个 AIDock，装好后自动打开</p>
+      </div>
+    </section>
+    <p class="sr" role="status" id="copied"></p>
+  </div>
+</header>
+
+<main>
+  <section class="wrap show">
+    <img src="/app.png" width="1080" height="720" alt="AIDock 的工具列表：每个工具一张卡片，没装的显示“安装”，装好的显示“打开”">
+    <ol class="steps">
+      <li><strong>装好 AIDock</strong>用上面任意一种方式。</li>
+      <li><strong>选一个工具，点“安装”</strong>需要的运行环境会一起准备好，下载断了可以接着下。</li>
+      <li><strong>点“打开”</strong>登录你自己的账号，就能用了。</li>
+    </ol>
+  </section>
+
+  <section class="wrap" id="tools">
+    <h2 class="title">现在可以装这些</h2>
+    <ul class="tools">
+{{TOOLS}}
+    </ul>
+    <p class="meta">这些工具由各自的开发公司提供，账号、费用和使用条款以它们的官网为准。标有“需当地网络与服务可用”的工具，能不能用取决于它的服务范围和你的网络，AIDock 不提供网络代理。</p>
+  </section>
+
+  <section class="wrap trust">
+    <h2 class="title">装之前，你可能想知道</h2>
+    <dl>
+      <div><dt>安装包从哪来</dt><dd>都从开发公司的官方渠道下载，运行环境从国内镜像下载。安装前会检查数字签名，对不上就不装。</dd></div>
+      <div><dt>收费吗</dt><dd>AIDock 免费。工具本身是否收费，看各家公司的规定。</dd></div>
+      <div><dt>会动我的电脑吗</dt><dd>只安装你点的工具。需要管理员权限时，系统会先弹窗问你。由 AIDock 装的工具，都可以在里面卸载。</dd></div>
+      <div><dt>装不上怎么办</dt><dd>AIDock 里的“诊断”会找出原因，并告诉你怎么处理。也可以看<a href="/help/">安装帮助</a>。</dd></div>
+    </dl>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>AIDock 协助安装，不销售这些工具，也不隶属于上述任何公司。各工具的名称和商标归其所有者。</p>
+  <p>{{ICP}}</p>
+</footer>
+</body>
+</html>

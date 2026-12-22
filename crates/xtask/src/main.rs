@@ -8,8 +8,10 @@
 //! * `watch`：巡检每个工具的版本接口和下载地址
 //! * `sidecar [--target <triple>]`：构建内置到桌面应用里的 `aidock` 命令
 //! * `release-manifest`：为发布目录生成 `.sha256`、`LATEST`、`latest.json`
+//! * `site`：生成官网到 `dist/site`
 
 mod release;
+mod site;
 mod watch;
 
 use std::fs;
@@ -95,6 +97,24 @@ enum Command {
         #[arg(long)]
         notes: Option<String>,
     },
+    /// 生成官网
+    Site {
+        #[arg(long)]
+        version: String,
+        #[arg(long, default_value = "https://dl.aidock.cn/aidock")]
+        base_url: String,
+        /// 安装脚本所在的地址
+        #[arg(long, default_value = "https://get.aidock.cn")]
+        get_url: String,
+        /// ICP 备案号，显示在页面底部
+        #[arg(long, default_value = "")]
+        icp: String,
+        /// 发布目录；给出时检查安装包是否齐全，并在页面上显示大小
+        #[arg(long)]
+        release_dir: Option<PathBuf>,
+        #[arg(long, default_value = "dist/site")]
+        out: PathBuf,
+    },
 }
 
 fn main() -> Result<()> {
@@ -122,6 +142,23 @@ fn main() -> Result<()> {
             base_url,
             notes,
         } => release::manifest(&dir, &version, &base_url, notes.as_deref()),
+        Command::Site {
+            version,
+            base_url,
+            get_url,
+            icp,
+            release_dir,
+            out,
+        } => {
+            let options = site::Options {
+                version: &version,
+                base_url: &base_url,
+                get_url: &get_url,
+                icp: icp.trim(),
+                release_dir: release_dir.as_deref(),
+            };
+            site::build(&options, &load_recipes()?, &out)
+        }
     }
 }
 

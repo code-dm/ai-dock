@@ -156,7 +156,12 @@ jobs:
         # 失败时把输出末尾写进错误注解：注解无需登录即可通过 API 查看，便于排查
         run: |
           set -o pipefail
-          extra=$(jq -nc --arg k "$UPDATER_PUBKEY" '{plugins:{updater:{pubkey:$k}}}')
+          # 界面测试要用的调试端口只能写在窗口配置里（WebView2 会忽略环境变量和注册表的设置）。
+          # 只有这里的测试构建才有，正式发布（release.yml）没有。前半段是 wry 的默认参数，自己设置时要补上
+          args="--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9333"
+          extra=$(jq -c --arg k "$UPDATER_PUBKEY" --arg a "$args" \
+            '{plugins: {updater: {pubkey: $k}}, app: {windows: [.app.windows[0] + {additionalBrowserArgs: $a}]}}' \
+            src-tauri/tauri.conf.json)
           if ! pnpm tauri build --no-bundle --config src-tauri/tauri.release.conf.json --config "$extra" 2>&1 | tee tauri-build.log; then
             msg=$(tail -n 60 tauri-build.log | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=tauri build 失败::${msg}"
