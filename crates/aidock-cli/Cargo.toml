@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 aidock-core.workspace = true
 clap = { version = "4.6.10", features = ["derive"] }
+tokio = { version = "1.55.0", features = ["rt", "macros"] }
 
 [[bin]]
 name = "aidock"

@@ -22,7 +22,8 @@ fn environment() -> EnvironmentInfo {
         os_name: env.os_name,
         os_version: env.os_version,
         platform: env.platform.map(|p| p.as_str()),
-        arch: env.arch.map(|a| a.as_str()),
+        // 显示硬件的真实架构（x64 版程序在 Windows ARM 上转译运行时也显示 arm64）
+        arch: env.host_arch.map(|a| a.as_str()),
     }
 }
 

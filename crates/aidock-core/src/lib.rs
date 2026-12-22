@@ -1,11 +1,23 @@
 //! AIDock 安装引擎。
 //!
-//! 已有：环境探测、清单校验、清单集合的签名与验签、`~/.aidock/bin` 与用户 PATH 管理。
-//! 下载、厂商签名校验、各平台执行器、安装检测在 M2 实现。
+//! * 清单：解析与校验（[`recipe`]）、签名与验签（[`catalog`]）、内置清单（[`builtin`]）。
+//! * 下载与解压：[`download`]（多镜像、断点续传、SHA-256）、[`archive`]。
+//! * 安装：[`engine`] 负责编排；[`runtime`] 管理私有 Node，[`npm`] 安装 npm 包并生成命令。
+//! * 状态：[`detect`] 检测是否已安装，[`state`] 记录安装信息，[`paths`] 管理 `~/.aidock/bin` 与 PATH。
+//!
+//! 尚未实现（M2 后续）：dmg / exe / msi / msix 执行器、厂商签名校验、微软商店来源、自动安装 Git。
 
+pub mod archive;
+pub mod builtin;
 pub mod catalog;
+pub mod detect;
+pub mod download;
+pub mod engine;
 pub mod env;
+pub mod npm;
 pub mod paths;
 pub mod recipe;
+pub mod runtime;
+pub mod state;
 
 pub use aidock_types as types;

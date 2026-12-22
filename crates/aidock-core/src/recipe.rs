@@ -150,9 +150,15 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
                 out.push(("source.fallback_direct", m));
             }
         }
-        Source::Npm { package, .. } => {
-            if package.trim().is_empty() || package.contains(char::is_whitespace) {
+        Source::Npm { package, version } => {
+            if !crate::npm::valid_package_name(package) {
                 out.push(("source.package", "npm 包名无效".into()));
+            }
+            if version
+                .as_deref()
+                .is_some_and(|v| !crate::npm::valid_version(v))
+            {
+                out.push(("source.version", "npm 版本无效".into()));
             }
             if !depends.contains(&Dependency::Node) {
                 out.push(("depends", "npm 来源必须声明依赖 node".into()));

@@ -88,3 +88,58 @@ jobs:
             echo "::error title=tauri build 失败::${msg}"
             exit 1
           fi
+
+  # 端到端：真实安装 npm 工具，在没有系统 Node 的 PATH 下运行，再卸载
+  e2e:
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        tool: [claude-code, codex]
+        include:
+          - tool: claude-code
+            command: claude
+          - tool: codex
+            command: codex
+    runs-on: ${{ matrix.os }}
+    env:
+      # GitHub 的机器在境外，访问国内镜像慢且不稳定；国内镜像这条路径在开发机上验证
+      AIDOCK_NODE_MIRROR: https://nodejs.org/dist
+      AIDOCK_NPM_REGISTRY: https://registry.npmjs.org
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p aidock-cli
+      - name: 安装
+        shell: bash
+        run: target/debug/aidock install ${{ matrix.tool }}
+      - name: 在只有系统目录的 PATH 下运行（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          env -i HOME="$HOME" PATH=/usr/bin:/bin "$HOME/.aidock/bin/${{ matrix.command }}" --version
+          grep -q '.aidock/bin' ~/.zprofile
+      - name: 在只有系统目录的 PATH 下运行（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $shim = Join-Path $env:USERPROFILE '.aidock\bin\${{ matrix.command }}.cmd'
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $shim --version
+          if ($LASTEXITCODE -ne 0) { throw "运行失败：$LASTEXITCODE" }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($userPath -notlike '*.aidock\bin*') { throw "用户 PATH 中没有 .aidock\bin：$userPath" }
+      - name: 检测、重复安装、卸载
+        shell: bash
+        run: |
+          target/debug/aidock list | tee list.txt
+          grep '^${{ matrix.tool }} .*已安装' list.txt
+          # 再装一次应当成功（覆盖自己生成的命令）
+          target/debug/aidock install ${{ matrix.tool }}
+          target/debug/aidock uninstall ${{ matrix.tool }}
+          target/debug/aidock list | grep '^${{ matrix.tool }} .*未安装'
+          # 注意：bash -e 不会因为 `! 命令` 失败而退出，所以用 if 显式判断
+          if ls "$HOME/.aidock/bin/" | grep -i '^${{ matrix.command }}\(\.cmd\)\?$'; then
+            echo "::error::卸载后命令仍然存在"; exit 1
+          fi

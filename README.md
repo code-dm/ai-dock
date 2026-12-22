@@ -5,20 +5,21 @@ AIDock 是一个帮助非专业用户安装 AI 工具的桌面助手，支持 Wo
 > 当前进度：
 > - **M0 骨架**：环境探测、清单格式与校验、清单签名与验签。
 > - **M1 安装 AIDock 本身**：一行命令安装脚本、发布流程、内置 `aidock` 命令、自动更新。
->
-> 安装 AI 工具的功能从 M2 开始实现。
+> - **M2 安装引擎（进行中）**：已支持 npm 类工具（Claude Code、Codex CLI），包括私有 Node 运行时、下载器、安装检测与卸载。
+>   dmg / exe / msi / msix 执行器、厂商签名校验、微软商店来源、自动安装 Git 还在开发。
 
 ## 目录结构
 
 ```
 crates/
   aidock-types/   客户端、命令行、服务端共用的数据类型（Recipe、Catalog）
-  aidock-core/    安装引擎：环境探测、清单校验、签名验签（下载与执行器在 M2 实现）
+  aidock-core/    安装引擎：环境探测、清单、下载、私有 Node、npm 安装、检测与卸载
   aidock-cli/     `aidock` 命令行
   xtask/          开发与发布工具：生成 Schema、校验清单、密钥、签名清单、sidecar、发布清单
 apps/desktop/     Tauri 2 + React 桌面应用（只在 macOS / Windows 上构建）
 scripts/          一行命令安装脚本 install.sh（macOS）和 install.ps1（Windows），以及测试
 docs/release.md   发布流程，以及需要配置的证书和密钥
+docs/runtime.md   私有 Node.js 运行时：版本选择、下载校验、如何升级
 recipes/          工具清单 YAML，是清单内容的唯一来源
 schemas/          由 aidock-types 生成的 JSON Schema（不要手改）
 keys/             清单签名公钥（私钥绝不进仓库）
@@ -37,6 +38,8 @@ cargo test                       # 运行单测（默认不包含桌面应用）
 cargo xtask recipes              # 校验 recipes/*.yaml
 cargo xtask schema               # 修改 aidock-types 后重新生成 schemas/recipe.schema.json
 cargo run -p aidock-cli -- doctor
+cargo run -p aidock-cli -- list
+cargo run -p aidock-cli -- install claude-code    # 仅限 macOS / Windows
 cargo run -p aidock-cli -- check recipes/chatgpt.yaml
 
 cd apps/desktop && pnpm install && pnpm tauri dev    # 仅限 macOS / Windows
