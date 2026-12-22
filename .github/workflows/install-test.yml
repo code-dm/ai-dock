@@ -1,0 +1,109 @@
+name: 一行命令安装测试
+
+# 用“测试安装包”打好的两个版本，按正式发布的步骤生成发布目录和安装脚本，再在真机上
+# 像用户一样运行一行命令：安装、升级、出错、卸载。不重新编译，几分钟就能跑完：
+#   gh workflow run test-build.yml -f version=0.1.1
+#   gh workflow run install-test.yml -f old="<旧版本的 run id…>" -f new="<新版本的 run id…>"
+on:
+  workflow_dispatch:
+    inputs:
+      old:
+        description: 旧版本的“测试安装包”run id；macOS 和 Windows 分开打的，用空格隔开
+        required: true
+      new:
+        description: 新版本的 run id，同上
+        required: true
+      scope:
+        description: 测试范围（macOS 机器较贵；macos 排不到机器时用 macos-15-intel）
+        type: choice
+        options: [all, macos, macos-15-intel, windows]
+        default: all
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      old: ${{ steps.dir.outputs.old }}
+      new: ${{ steps.dir.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: 生成发布目录
+        id: dir
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ inputs.old }}
+          NEW: ${{ inputs.new }}
+        run: |
+          mkdir -p dist/release
+          for side in OLD NEW; do
+            rm -rf in; mkdir in
+            for id in ${!side}; do gh run download "$id" -D in -p 'AIDock-测试版-*'; done
+            dmg=$(find in -name '*.dmg'); exe=$(find in -name '*-setup.exe')
+            v=$(basename "$dmg" | cut -d_ -f2)
+            [ "$v" = "$(basename "$exe" | cut -d_ -f2)" ] || { echo "::error::两个平台的版本不同：$dmg $exe"; exit 1; }
+            out="dist/release/v$v"; mkdir "$out"
+            cp "$dmg" "$exe" "$out/"
+            # 自动更新用的文件，这里用不到，只为走完真实的生成步骤
+            for f in "AIDock_${v}_universal.app.tar.gz" "AIDock_${v}_universal.app.tar.gz.sig" "AIDock_${v}_x64-setup.exe.sig"; do echo test > "$out/$f"; done
+            cargo xtask release-manifest --dir dist/release --version "$v" --base-url https://dl.aidock.test/aidock
+            echo "${side,,}=$v" >> "$GITHUB_OUTPUT"
+          done
+          cat dist/release/LATEST
+          cargo xtask scripts --domain aidock.test
+          ls dist/scripts
+      - name: 临时证书
+        working-directory: dist
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=AIDock CI" -keyout ca.key -out ca.crt
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=aidock.test" -keyout server.key -out server.csr
+          printf 'subjectAltName=DNS:get.aidock.test,DNS:dl.aidock.test\nextendedKeyUsage=serverAuth\n' > ext
+          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out server.crt
+          rm ca.key server.csr ext
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 1
+
+  test:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.scope == 'all' && '["macos-latest", "windows-latest"]' || format(endsWith(inputs.scope, '-intel') && '["{0}"]' || '["{0}-latest"]', inputs.scope)) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      AIDOCK_CATALOG_URL: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: 测试（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          echo "127.0.0.1 get.aidock.test dl.aidock.test" | sudo tee -a /etc/hosts
+          sudo "$(command -v node)" scripts/ci/release-server.mjs dist > server.log 2>&1 &
+          sleep 2
+          scripts/ci/install-sh-e2e.sh "$PWD/dist" ${{ needs.prepare.outputs.old }} ${{ needs.prepare.outputs.new }}
+      - name: 测试（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 get.aidock.test dl.aidock.test"
+          Import-Certificate dist/ca.crt -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Start-Process node -ArgumentList 'scripts/ci/release-server.mjs', 'dist' -RedirectStandardOutput server.log -RedirectStandardError server.err -NoNewWindow
+          Start-Sleep 2
+          scripts/ci/install-ps1-e2e.ps1 (Resolve-Path dist).Path ${{ needs.prepare.outputs.old }} ${{ needs.prepare.outputs.new }}
+      - name: 下载记录
+        if: always()
+        shell: bash
+        run: cat server.log server.err 2>/dev/null || true

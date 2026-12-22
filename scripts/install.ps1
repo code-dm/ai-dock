@@ -133,7 +133,12 @@ function Invoke-AIDockInstaller {
             if (@(Get-Process -Name 'AIDock' -ErrorAction SilentlyContinue).Count -eq 0) { return }
             Start-Sleep -Seconds 1
         }
-        Get-Process -Name 'AIDock' -ErrorAction SilentlyContinue | Stop-Process -Force
+        # 窗口还开着，说明它在询问用户（例如正在安装工具，确定要退出吗），不能强行结束
+        $left = @(Get-Process -Name 'AIDock' -ErrorAction SilentlyContinue)
+        if (@($left | Where-Object { $_.MainWindowHandle -ne 0 }).Count) {
+            Fail 'AIDock 仍在运行，可能正在安装工具。请等它完成并退出 AIDock 后再重试'
+        }
+        $left | Stop-Process -Force -ErrorAction SilentlyContinue
     }
 
     function Test-InstallerSignature([string]$File) {
@@ -291,7 +296,8 @@ function Invoke-AIDockInstaller {
         return $true
     } catch {
         Write-Host ''
-        Write-Host "安装失败：$($_.Exception.Message)" -ForegroundColor Red
+        $action = if ($Uninstall) { '卸载' } else { '安装' }
+        Write-Host "${action}失败：$($_.Exception.Message)" -ForegroundColor Red
         Write-Host "如需帮助，请访问 $SupportUrl ，或联系客服并附上以上信息。"
         return $false
     }

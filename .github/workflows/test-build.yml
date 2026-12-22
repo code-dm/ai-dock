@@ -10,6 +10,9 @@ on:
         type: choice
         options: [all, macos, macos-15-intel, windows]
         default: all
+      version:
+        description: 版本号（测试升级时打一个更高的版本；留空用仓库里的）
+        default: ""
 
 permissions:
   contents: read
@@ -49,9 +52,12 @@ jobs:
       - name: 打包
         shell: bash
         working-directory: apps/desktop
+        env:
+          VERSION: ${{ inputs.version }}
         # macOS 用临时签名（-）：完全没有签名的应用，在 Apple 芯片上会被提示“已损坏”
         run: |
-          echo '{"bundle":{"externalBin":["binaries/aidock-cli"],"macOS":{"signingIdentity":"-"}}}' > "$RUNNER_TEMP/test.json"
+          jq -n --arg v "$VERSION" '{bundle:{externalBin:["binaries/aidock-cli"],macOS:{signingIdentity:"-"}}}
+            + (if $v == "" then {} else {version:$v} end)' > "$RUNNER_TEMP/test.json"
           pnpm tauri build --target "$TARGET" --config "$RUNNER_TEMP/test.json"
       - name: 检查（macOS）
         if: runner.os == 'macOS'

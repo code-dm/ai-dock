@@ -31,6 +31,7 @@ PROFILE_BEGIN="# >>> aidock >>>"
 PROFILE_END="# <<< aidock <<<"
 
 QUIET=0
+ACTION="安装"
 TMP_DIR=""
 MOUNT_POINT=""
 
@@ -43,7 +44,7 @@ warn() {
 }
 
 die() {
-    printf '\n安装失败：%s\n' "$*" >&2
+    printf '\n%s失败：%s\n' "$ACTION" "$*" >&2
     printf '如需帮助，请访问 %s ，或联系客服并附上以上信息。\n' "$SUPPORT_URL" >&2
     exit 1
 }
@@ -96,7 +97,10 @@ pick_install_dir() {
 quit_running_app() {
     if pgrep -x AIDock >/dev/null 2>&1; then
         say "正在关闭正在运行的 AIDock…"
-        osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
+        # 不用 `tell application … to quit`：它会弹出“终端想要控制 AIDock”的授权窗口
+        osascript -l JavaScript -e "ObjC.import('AppKit');
+            var apps = \$.NSRunningApplication.runningApplicationsWithBundleIdentifier('$BUNDLE_ID');
+            for (var i = 0; i < apps.count; i++) apps.objectAtIndex(i).terminate;" >/dev/null 2>&1 || true
         i=0
         while pgrep -x AIDock >/dev/null 2>&1 && [ "$i" -lt 10 ]; do
             sleep 1
@@ -282,6 +286,7 @@ main() {
     esac
 
     if [ "$uninstall" -eq 1 ]; then
+        ACTION="卸载"
         do_uninstall "$purge"
     else
         case "$mirror" in

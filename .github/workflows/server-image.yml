@@ -43,6 +43,9 @@ jobs:
           }
           check example.com / 200 AIDock
           check get.example.com /install.sh 200 script
+          # 没有 charset=utf-8 时，PowerShell 5.1 会把安装脚本里的中文解码成乱码
+          cp ../../scripts/install.ps1 get/
+          docker run --rm --network front curlimages/curl -sI -H "Host: get.example.com" http://aidock-web/install.ps1 | tee /dev/stderr | grep -qi '^content-type: text/plain; charset=utf-8'
           check dl.example.com /aidock/v0.0.1/a.dmg 200 package
           check dl.example.com /aidock/latest.json 404
           check api.example.com /api/v1/config 200 '{'
