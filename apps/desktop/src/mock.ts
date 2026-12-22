@@ -27,12 +27,13 @@ export const TOOLS: Tool[] = [
 ];
 
 const CHECKS: Check[] = [
-  { name: "系统", level: "ok", detail: "Windows 10.0.26100，x64", advice: null },
-  { name: "磁盘空间", level: "warn", detail: "剩余 3.2 GB", advice: "清理一些不用的文件再安装，较大的应用需要 3 GB 左右" },
-  { name: "国内镜像", level: "ok", detail: "可以连接", advice: null },
-  { name: "官方下载服务器", level: "warn", detail: "ChatGPT 连接不上（persistent.oaistatic.com）", advice: "这些工具暂时不能安装，其他工具不受影响。请稍后重试，或换一个网络" },
-  { name: "Node.js", level: "info", detail: "未安装，需要时会自动安装", advice: null },
-  { name: "安装记录", level: "ok", detail: "通过 AIDock 安装了 1 个工具", advice: null },
+  { name: "系统", level: "ok", detail: "Windows 10.0.26100，x64", advice: null, fix: null },
+  { name: "磁盘空间", level: "warn", detail: "剩余 3.2 GB", advice: "清理一些不用的文件再安装，较大的应用需要 3 GB 左右", fix: null },
+  { name: "国内镜像", level: "ok", detail: "可以连接", advice: null, fix: null },
+  { name: "官方下载服务器", level: "warn", detail: "ChatGPT 连接不上（persistent.oaistatic.com）", advice: "这些工具暂时不能安装，其他工具不受影响。请稍后重试，或换一个网络", fix: null },
+  { name: "Node.js", level: "info", detail: "未安装，需要时会自动安装", advice: null, fix: null },
+  { name: "安装记录", level: "ok", detail: "通过 AIDock 安装了 1 个工具", advice: null, fix: null },
+  { name: "应用安装服务", level: "warn", detail: "AppXSvc 被禁用", advice: "ChatGPT 可能装不上。通常是系统优化软件关掉的，可以一键恢复", fix: "appx-services" },
 ];
 
 export interface Mock {
@@ -122,6 +123,9 @@ export function setup(tick = 120): Mock {
         case "diagnose":
           await wait(tick * 5);
           return { checks: CHECKS, report: "诊断报告" };
+        case "fix":
+          await wait();
+          return "已恢复。请重启电脑，然后再安装 ChatGPT";
         case "storage":
           return storage;
         case "cleanup":

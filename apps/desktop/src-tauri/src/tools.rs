@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use aidock_core::doctor::{self, Check};
+use aidock_core::doctor::{self, Check, Fix};
 use aidock_core::engine::{
     Cancel, Engine, EngineError, ErrorKind, Event, Installed, Plan, Storage, ToolStatus,
 };
@@ -240,6 +240,15 @@ pub async fn diagnose(tools: State<'_, Tools>) -> Result<Diagnosis, ErrorInfo> {
     let checks = doctor::run(tools.engine()?, &tools.recipes).await;
     let report = doctor::report(env!("CARGO_PKG_VERSION"), &checks);
     Ok(Diagnosis { checks, report })
+}
+
+/// 修复诊断发现的问题，返回给用户看的结果。
+#[tauri::command]
+pub async fn fix(tools: State<'_, Tools>, what: Fix) -> Result<String, ErrorInfo> {
+    let _job = tools.start()?;
+    doctor::fix(what)
+        .await
+        .map_err(|e| ErrorInfo::new(ErrorKind::Other, &e))
 }
 
 #[tauri::command]

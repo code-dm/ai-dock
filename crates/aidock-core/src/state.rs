@@ -133,11 +133,19 @@ impl InstallLock {
             .truncate(false)
             .write(true)
             .open(home.join(".lock"))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(InstallLock { _file: file })),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-            Err(std::fs::TryLockError::Error(e)) => Err(e),
+        // 刚释放的锁可能还没真正空出来：别的线程恰好在启动子进程时，子进程在切换到
+        // 新程序之前会短暂持有这个文件的副本。稍等再试，避免误报“另一个安装正在进行”
+        for attempt in 0..10 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(InstallLock { _file: file })),
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            }
         }
+        Ok(None)
     }
 }
 
@@ -181,5 +189,17 @@ mod tests {
         assert!(InstallLock::acquire(home.path()).unwrap().is_none());
         drop(first);
         assert!(InstallLock::acquire(home.path()).unwrap().is_some());
+    }
+
+    #[test]
+    fn waits_briefly_for_a_lock_being_released() {
+        let home = tempfile::tempdir().unwrap();
+        let held = InstallLock::acquire(home.path()).unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(held);
+        });
+        assert!(InstallLock::acquire(home.path()).unwrap().is_some());
+        t.join().unwrap();
     }
 }

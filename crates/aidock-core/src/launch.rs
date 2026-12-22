@@ -25,6 +25,11 @@ pub enum LaunchError {
 /// 按清单里的检测方式找到应用并打开。命令行工具会在新的终端窗口中运行。
 pub async fn open(d: &Detect, home: &Path) -> Result<(), LaunchError> {
     if let Some(name) = d.command.as_deref().and_then(|c| c.split(' ').next()) {
+        // 命令名会拼进命令行，只接受普通字符
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        if name.is_empty() || !name.chars().all(plain) {
+            return Err(LaunchError::Failed("命令名不合法".into()));
+        }
         return open_terminal(&home.join("bin"), name);
     }
     open_app(d).await
@@ -71,7 +76,7 @@ fn open_terminal(bin: &Path, name: &str) -> Result<(), LaunchError> {
 #[cfg(windows)]
 fn open_terminal(bin: &Path, name: &str) -> Result<(), LaunchError> {
     use std::os::windows::process::CommandExt;
-    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if !bin.join(crate::npm::wrapper_file(name)).is_file() {
         return Err(LaunchError::NotFound);
     }
@@ -79,18 +84,16 @@ fn open_terminal(bin: &Path, name: &str) -> Result<(), LaunchError> {
     let path =
         std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&old)))
             .map_err(io::Error::other)?;
+    // 用 start 打开新窗口：直接创建进程会把 AIDock 的输入输出传过去，工具收不到键盘输入。
     // /k：工具退出后保留窗口，用户能看到提示信息
     let mut cmd = Command::new("cmd.exe");
-    cmd.args(["/k", name])
+    cmd.raw_arg(format!("/d /c start \"{name}\" cmd.exe /k {name}"))
         .env("PATH", path)
-        .creation_flags(CREATE_NEW_CONSOLE);
+        .creation_flags(CREATE_NO_WINDOW);
     if let Some(home) = std::env::home_dir() {
         cmd.current_dir(home);
     }
-    // 不重定向输入输出：交给新的终端窗口
-    let mut child = cmd.spawn()?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    spawn(&mut cmd)
 }
 
 #[cfg(not(windows))]
@@ -191,13 +194,20 @@ mod tests {
     #[tokio::test]
     async fn missing_command_is_reported() {
         let home = tempfile::tempdir().unwrap();
-        let d = Detect {
-            command: Some("nope --version".into()),
-            ..Default::default()
+        let open_cmd = async |c: &str| {
+            let d = Detect {
+                command: Some(c.into()),
+                ..Default::default()
+            };
+            open(&d, home.path()).await
         };
         assert!(matches!(
-            open(&d, home.path()).await,
+            open_cmd("nope --version").await,
             Err(LaunchError::NotFound)
+        ));
+        assert!(matches!(
+            open_cmd("a&calc --version").await,
+            Err(LaunchError::Failed(_))
         ));
     }
 }

@@ -297,6 +297,10 @@ impl Downloader {
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| Failure::Retry(describe(&e)))?;
+            if total.is_some_and(|t| done + chunk.len() as u64 >= t) {
+                // 下完就不能取消了，写入最后一块前让出一次，保证之前的取消请求已被处理
+                tokio::task::yield_now().await;
+            }
             file.write_all(&chunk)
                 .await
                 .map_err(|e| Failure::NextUrl(format!("写入文件失败：{e}")))?;

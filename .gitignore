@@ -11,3 +11,6 @@ apps/desktop/src-tauri/gen
 apps/desktop/src-tauri/binaries/
 /dist
 apps/desktop/tauri-build.log
+
+# Claude Code 的临时工作副本
+.claude/worktrees/

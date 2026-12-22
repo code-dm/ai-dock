@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use aidock_types::{Recipe, Source};
 use futures_util::future::join_all;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::disk;
 use crate::engine::{Engine, has_git};
@@ -36,6 +36,15 @@ pub struct Check {
     pub detail: String,
     /// 用户可以怎么做。
     pub advice: Option<String>,
+    /// AIDock 可以代为修复。
+    pub fix: Option<Fix>,
+}
+
+/// 可以一键修复的问题。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Fix {
+    AppxServices,
 }
 
 fn check(name: &str, level: Level, detail: impl Into<String>, advice: Option<&str>) -> Check {
@@ -44,15 +53,15 @@ fn check(name: &str, level: Level, detail: impl Into<String>, advice: Option<&st
         level,
         detail: detail.into(),
         advice: advice.map(str::to_string),
+        fix: None,
     }
 }
 
 /// 运行全部检查。各项互不影响，网络检查同时进行，最多约 10 秒。
 pub async fn run(engine: &Engine, recipes: &[Recipe]) -> Vec<Check> {
     let mut out = vec![system(engine), space(engine.home())];
-    let (net, services) = tokio::join!(network(engine, recipes), appx_services());
-    out.extend(net);
-    out.extend(services);
+    out.extend(network(engine, recipes).await);
+    out.extend(appx_services());
     out.extend(runtimes(engine.home()));
     out.push(records(engine.home()));
     out
@@ -195,37 +204,92 @@ fn source_hosts(s: &Source) -> Vec<String> {
 }
 
 /// 有的“优化软件”会禁用这两个服务，导致 ChatGPT 这类应用包装不上。
-async fn appx_services() -> Vec<Check> {
+#[cfg(windows)]
+const APPX_SERVICES: [&str; 2] = ["AppXSvc", "ClipSVC"];
+
+/// 被禁用的应用安装服务。看注册表里的设置而不是服务当前的状态：修复后要重启电脑才生效，
+/// 只看状态会以为没有修好。
+#[cfg(windows)]
+fn disabled_services() -> Vec<&'static str> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    const DISABLED: u32 = 4;
+    let root = RegKey::predef(HKEY_LOCAL_MACHINE);
+    APPX_SERVICES
+        .into_iter()
+        .filter(|n| {
+            root.open_subkey(format!(r"SYSTEM\CurrentControlSet\Services\{n}"))
+                .and_then(|k| k.get_value::<u32, _>("Start"))
+                .is_ok_and(|v| v == DISABLED)
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn disabled_services() -> Vec<&'static str> {
+    vec![]
+}
+
+fn appx_services() -> Option<Check> {
     if !cfg!(windows) {
-        return vec![];
+        return None;
     }
-    let v = crate::powershell::run(
-        "$r = @{ off = @() }; foreach ($n in 'AppXSvc','ClipSVC') { \
-         $s = Get-Service $n -ErrorAction SilentlyContinue; \
-         if (-not $s -or [string]$s.StartType -eq 'Disabled') { $r.off += $n } }; $r",
-        &[],
-        Duration::from_secs(30),
-    )
-    .await;
-    vec![match v {
-        Ok(v) => {
-            let off: Vec<&str> = v["off"]
-                .as_array()
-                .map(|a| a.iter().filter_map(|s| s.as_str()).collect())
-                .unwrap_or_default();
-            if off.is_empty() {
-                check("应用安装服务", Level::Ok, "正常", None)
-            } else {
-                check(
-                    "应用安装服务",
-                    Level::Warn,
-                    format!("{} 被禁用", off.join("、")),
-                    Some("ChatGPT 可能装不上。如果用过系统优化软件，请在里面恢复这项服务"),
-                )
-            }
+    let off = disabled_services();
+    Some(if off.is_empty() {
+        check("应用安装服务", Level::Ok, "正常", None)
+    } else {
+        Check {
+            fix: Some(Fix::AppxServices),
+            ..check(
+                "应用安装服务",
+                Level::Warn,
+                format!("{} 被禁用", off.join("、")),
+                Some("ChatGPT 可能装不上。通常是系统优化软件关掉的，可以一键恢复"),
+            )
         }
-        Err(e) => check("应用安装服务", Level::Warn, format!("无法检查：{e}"), None),
-    }]
+    })
+}
+
+/// 执行修复，返回给用户看的结果。需要管理员权限，系统会弹出授权窗口；调用前先征得用户同意。
+pub async fn fix(what: Fix) -> Result<String, String> {
+    match what {
+        Fix::AppxServices => fix_appx_services().await,
+    }
+}
+
+/// 把被禁用的服务恢复为系统默认的“手动启动”。这两个服务受系统保护，管理员也不能用
+/// `sc config` 修改，只能改注册表，重启电脑后生效。
+async fn fix_appx_services() -> Result<String, String> {
+    let off = disabled_services();
+    if off.is_empty() {
+        return Ok("服务已经是正常状态，不需要修复".into());
+    }
+    let sets: Vec<String> = off
+        .iter()
+        .map(|n| {
+            format!(
+                r"reg add HKLM\SYSTEM\CurrentControlSet\Services\{n} /v Start /t REG_DWORD /d 3 /f"
+            )
+        })
+        .collect();
+    crate::powershell::run(
+        "$cmd = Join-Path $env:SystemRoot 'System32\\cmd.exe'; \
+         $p = Start-Process -FilePath $cmd -ArgumentList $env:AIDOCK_ARGS -Verb RunAs \
+         -WindowStyle Hidden -Wait -PassThru; @{ code = $p.ExitCode }",
+        &[("AIDOCK_ARGS", &format!("/d /c {}", sets.join(" & ")))],
+        Duration::from_secs(120),
+    )
+    .await
+    .map_err(|e| format!("没有获得管理员授权，或修复失败：{e}"))?;
+    let left = disabled_services();
+    if left.is_empty() {
+        Ok("已恢复。请重启电脑，然后再安装 ChatGPT".into())
+    } else {
+        Err(format!(
+            "没有修复成功（{}），可能被公司策略或安全软件限制，请联系客服",
+            left.join("、")
+        ))
+    }
 }
 
 fn runtimes(home: &Path) -> Vec<Check> {

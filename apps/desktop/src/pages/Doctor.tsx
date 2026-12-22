@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { diagnose, toError, type Diagnosis, type ErrorInfo } from "../api";
-import { copyText, ErrorText, Icon } from "../ui";
+import { diagnose, fix, toError, type Check, type Diagnosis, type ErrorInfo } from "../api";
+import { copyText, Dialog, ErrorText, Icon } from "../ui";
 
 const LEVELS = { ok: "正常", info: "说明", warn: "注意", fail: "异常" } as const;
 
@@ -45,6 +45,7 @@ export function DoctorPage() {
                 <span className="sr">（{LEVELS[c.level]}）</span>
                 <p>{c.detail}</p>
                 {c.advice && <p className="advice">{c.advice}</p>}
+                {c.fix && <FixButton what={c.fix} />}
               </div>
             </li>
           ))}
@@ -70,6 +71,55 @@ export function DoctorPage() {
           {copied}
         </span>
       </div>
+    </>
+  );
+}
+
+function FixButton({ what }: { what: NonNullable<Check["fix"]> }) {
+  const [asking, setAsking] = useState(false);
+  const [fixing, setFixing] = useState(false);
+  const [done, setDone] = useState("");
+  const [error, setError] = useState<ErrorInfo | null>(null);
+
+  const onFix = async () => {
+    setAsking(false);
+    setFixing(true);
+    setError(null);
+    try {
+      setDone(await fix(what));
+    } catch (e) {
+      setError(toError(e));
+    } finally {
+      setFixing(false);
+    }
+  };
+
+  if (done) return <p role="status">{done}</p>;
+  return (
+    <>
+      {error && <ErrorText error={error} />}
+      <button className="secondary" onClick={() => setAsking(true)} disabled={fixing}>
+        {fixing ? "正在修复…" : "修复"}
+      </button>
+      {asking && (
+        <Dialog
+          title="恢复系统的应用安装服务"
+          onClose={() => setAsking(false)}
+          actions={
+            <>
+              <button className="secondary" onClick={() => setAsking(false)}>
+                取消
+              </button>
+              <button onClick={() => void onFix()}>继续</button>
+            </>
+          }
+        >
+          <p>
+            AIDock 会把被禁用的服务恢复成 Windows 的默认设置，不改动其他内容。
+            系统会弹出授权窗口，请点“是”。完成后需要重启电脑。
+          </p>
+        </Dialog>
+      )}
     </>
   );
 }

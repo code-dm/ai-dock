@@ -125,7 +125,9 @@ export class TaskQueue {
         samples = [];
         const cancellable =
           action !== "uninstall" && (e.step === "check-dependencies" || e.step === "download");
-        this.set(id, { ...t, progress: { step: e.step, download: null, speed: null, cancellable } });
+        const progress = { step: e.step, download: null, speed: null, cancellable };
+        // 取消请求来晚了、已经开始安装时，不能一直显示“正在取消”
+        this.set(id, { ...t, progress, cancelling: t.cancelling && cancellable });
         return;
       }
       const now = performance.now();

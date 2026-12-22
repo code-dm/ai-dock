@@ -184,6 +184,18 @@ jobs:
               echo "::error::卸载 $id 后命令仍然存在"; exit 1
             fi
           done
+      - name: 恢复被禁用的应用安装服务（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\ClipSVC'
+          $old = (Get-ItemProperty $key).Start
+          Set-ItemProperty $key Start 4
+          $out = (target/debug/aidock.exe doctor --fix | Out-String); $out
+          if ($LASTEXITCODE -or -not $out.Contains('ClipSVC 被禁用') -or -not $out.Contains('已恢复')) { throw '修复失败' }
+          $now = (Get-ItemProperty $key).Start
+          Set-ItemProperty $key Start $old
+          if ($now -ne 3) { throw "Start 应为 3，实际是 $now" }
       # GitHub 的机器自带 Git，这里从环境变量里去掉它，模拟普通用户的电脑
       - name: 没有 Git 的电脑：自动安装私有 Git（Windows）
         if: runner.os == 'Windows'

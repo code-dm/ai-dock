@@ -116,8 +116,12 @@ test("切换页面不影响正在进行的安装，安装中不能清理", async
 
 test("诊断页列出问题和建议", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "诊断" }));
-  await screen.findByText("发现 2 个需要注意的地方");
+  await screen.findByText("发现 3 个需要注意的地方");
   screen.getByText(/ChatGPT 连接不上/);
+  fireEvent.click(screen.getByRole("button", { name: "修复" }));
+  expect(count("fix")).toBe(0);
+  click(screen.getByRole("dialog"), "继续");
+  await screen.findByText(/请重启电脑/);
 });
 
 test("安装过程中关闭窗口会先确认", async () => {

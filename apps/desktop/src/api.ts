@@ -83,6 +83,8 @@ export interface Check {
   level: "ok" | "info" | "warn" | "fail";
   detail: string;
   advice: string | null;
+  /** AIDock 可以代为修复 */
+  fix: "appx-services" | null;
 }
 
 export interface Diagnosis {
@@ -129,5 +131,7 @@ export const cancel = () => invoke<boolean>("cancel");
 export const openTool = (id: string) => invoke<void>("open_tool", { id });
 export const openHomepage = (id: string) => invoke<void>("open_homepage", { id });
 export const diagnose = () => invoke<Diagnosis>("diagnose");
+/** 返回给用户看的结果 */
+export const fix = (what: NonNullable<Check["fix"]>) => invoke<string>("fix", { what });
 export const getStorage = () => invoke<Storage>("storage");
 export const cleanup = () => invoke<Storage>("cleanup");

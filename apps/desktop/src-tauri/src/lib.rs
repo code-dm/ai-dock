@@ -152,6 +152,7 @@ pub fn run() {
             tools::open_tool,
             tools::open_homepage,
             tools::diagnose,
+            tools::fix,
             tools::storage,
             tools::cleanup
         ])

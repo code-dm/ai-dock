@@ -558,6 +558,10 @@ dt {
   margin-top: 2px;
 }
 
+.checks button {
+  margin-top: 8px;
+}
+
 .checks .icon {
   margin-top: 2px;
   color: var(--muted);

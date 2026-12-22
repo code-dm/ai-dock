@@ -20,7 +20,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// 检查本机环境
-    Doctor,
+    Doctor {
+        /// 修复能自动修复的问题（可能需要管理员授权）
+        #[arg(long)]
+        fix: bool,
+    },
     /// 列出可以安装的工具
     List,
     /// 安装一个工具，例如：aidock install claude-code
@@ -40,7 +44,7 @@ enum Command {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     match Cli::parse().command {
-        Command::Doctor => doctor().await,
+        Command::Doctor { fix } => doctor(fix).await,
         Command::List => list().await,
         Command::Install { id } => install(&id).await,
         Command::Open { id } => open(&id).await,
@@ -49,7 +53,7 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn doctor() -> ExitCode {
+async fn doctor(fix: bool) -> ExitCode {
     let (engine, all) = match (engine(), recipes()) {
         (Ok(e), Ok(r)) => (e, r),
         (Err(c), _) | (_, Err(c)) => return c,
@@ -60,6 +64,16 @@ async fn doctor() -> ExitCode {
     for c in &checks {
         if let Some(advice) = &c.advice {
             println!("  建议（{}）：{advice}", c.name);
+        }
+    }
+    for c in checks.iter().filter(|_| fix) {
+        let Some(what) = c.fix else { continue };
+        match diagnose::fix(what).await {
+            Ok(m) => println!("✓ {}：{m}", c.name),
+            Err(e) => {
+                eprintln!("✗ {}：{e}", c.name);
+                return ExitCode::FAILURE;
+            }
         }
     }
     if checks.iter().any(|c| c.level == diagnose::Level::Fail) {
