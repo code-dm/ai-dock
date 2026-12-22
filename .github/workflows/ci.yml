@@ -147,3 +147,31 @@ jobs:
               echo "::error::卸载 $id 后命令仍然存在"; exit 1
             fi
           done
+
+  # 端到端：在 Windows 上真实安装 ChatGPT（官方 MSIX，约 780 MB），校验微软签名后按当前用户安装
+  e2e-msix:
+    needs: core
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p aidock-cli
+      - name: 安装
+        shell: bash
+        run: target/debug/aidock install chatgpt
+      - name: 确认系统里已安装
+        shell: powershell
+        run: |
+          $p = Get-AppxPackage -Name OpenAI.Codex
+          if (-not $p) { throw 'Get-AppxPackage 查不到 OpenAI.Codex' }
+          $p | Format-List Name, Version, Architecture, SignatureKind, Publisher
+      - name: 检测、重复安装（不应重新下载）、卸载
+        shell: bash
+        run: |
+          target/debug/aidock list | tee list.txt
+          grep '^chatgpt .*已安装' list.txt
+          target/debug/aidock install chatgpt 2>&1 | tee again.txt
+          if grep '下载安装包' again.txt; then echo "::error::已是最新版却重新下载"; exit 1; fi
+          target/debug/aidock uninstall chatgpt
+          target/debug/aidock list | grep '^chatgpt .*未安装'

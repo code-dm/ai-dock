@@ -29,6 +29,12 @@ pub enum ToolState {
         /// 安装时间（Unix 秒）。
         installed_at: u64,
     },
+    Msix {
+        /// Appx 包名，例如 `OpenAI.Codex`。
+        name: String,
+        version: String,
+        installed_at: u64,
+    },
 }
 
 fn path(home: &Path) -> PathBuf {

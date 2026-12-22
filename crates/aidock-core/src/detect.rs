@@ -1,7 +1,7 @@
 //! 判断工具是否已安装。
 //!
-//! 已实现：`command`（运行 `~/.aidock/bin` 中的命令取版本号）、`path`（文件或目录存在）。
-//! `bundle_id`、`appx_name`、`registry_display_name` 随对应的执行器一起实现。
+//! 已实现：`command`（运行 `~/.aidock/bin` 中的命令取版本号）、`path`（文件或目录存在）、
+//! `appx_name`（Windows 应用包）。`bundle_id`、`registry_display_name` 随对应的执行器一起实现。
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -30,8 +30,16 @@ pub async fn detect(d: &Detect, home: &Path) -> Status {
     {
         return Status::Installed { version: None };
     }
-    if d.command.is_none() && d.path.is_none() {
-        // 只有本版本尚不支持的检测方式
+    let mut appx_checked = false;
+    if let Some(name) = &d.appx_name {
+        match crate::msix::installed_version(name).await {
+            Ok(Some(v)) => return Status::Installed { version: Some(v) },
+            Ok(None) => appx_checked = true,
+            Err(_) => {}
+        }
+    }
+    if d.command.is_none() && d.path.is_none() && !appx_checked {
+        // 只有本版本尚不支持的检测方式，或者检测本身失败
         return Status::Unknown;
     }
     Status::NotInstalled

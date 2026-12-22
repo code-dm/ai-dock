@@ -212,6 +212,8 @@ async fn install(id: &str) -> ExitCode {
                 } else {
                     println!("  在终端里输入 {cmds} 开始使用。");
                 }
+            } else if cfg!(windows) {
+                println!("  可以在开始菜单里找到它。");
             }
             ExitCode::SUCCESS
         }

@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::detect::{self, Status};
 use crate::download::{DownloadError, Downloader};
 use crate::env::Environment;
+use crate::msix::{self, MsixError};
 use crate::npm::{self, NpmError};
 use crate::runtime::{self, NodeRuntime, RuntimeError};
 use crate::state::{InstallLock, State, ToolState, now_secs};
@@ -32,6 +33,9 @@ pub enum Event {
 pub enum Step {
     CheckDependencies,
     PrepareNode,
+    Download,
+    Verify,
+    InstallApp,
     InstallPackage,
     Configure,
     RemovePackage,
@@ -43,6 +47,9 @@ impl Step {
         match self {
             Step::CheckDependencies => "检查依赖",
             Step::PrepareNode => "准备运行环境（Node.js）",
+            Step::Download => "下载安装包",
+            Step::Verify => "验证安全（检查官方签名）",
+            Step::InstallApp => "安装",
             Step::InstallPackage => "下载并安装",
             Step::Configure => "完成配置",
             Step::RemovePackage => "卸载",
@@ -71,6 +78,8 @@ pub enum EngineError {
     Runtime(#[from] RuntimeError),
     #[error("{0}")]
     Npm(#[from] NpmError),
+    #[error("{0}")]
+    Msix(#[from] MsixError),
     #[error("{0}")]
     Download(#[from] DownloadError),
     #[error("{0}")]
@@ -177,18 +186,129 @@ impl Engine {
                 state.save(&self.home)?;
                 (Some(pkg.version), commands)
             }
+            (
+                Source::MsStore {
+                    product_id,
+                    fallback_direct: Some(url),
+                },
+                Method::Msix,
+            ) => {
+                let version = self.install_msix(r, pr, product_id, url, on).await?;
+                (Some(version), Vec::new())
+            }
             (_, m) => return Err(EngineError::MethodNotYet(method_name(m))),
         };
 
         on(Event::Step {
             step: Step::Configure,
         });
-        let path_changed = crate::paths::ensure_on_path(&self.home.join("bin"))?;
+        // 桌面应用不提供命令，不需要改 PATH
+        let path_changed =
+            !commands.is_empty() && crate::paths::ensure_on_path(&self.home.join("bin"))?;
         Ok(Installed {
             version,
             commands,
             path_changed,
         })
+    }
+
+    /// 下载厂商 CDN 上的 MSIX，校验签名与包身份后按当前用户安装，返回版本号。
+    async fn install_msix(
+        &self,
+        r: &Recipe,
+        pr: &PlatformRecipe,
+        product_id: &str,
+        url: &str,
+        on: EventFn<'_>,
+    ) -> Result<String, EngineError> {
+        let arch = self
+            .env
+            .host_arch
+            .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
+        // 清单校验已保证两者存在；这里再次要求，绝不在缺少校验信息时安装
+        let (Some(signer), Some(identity)) = (&pr.verify.authenticode, &pr.verify.msix_identity)
+        else {
+            return Err(MsixError::WrongPackage("清单缺少签名或包身份信息".into()).into());
+        };
+
+        let latest =
+            crate::msstore::latest_version(self.dl.client(), product_id, &identity.name, arch)
+                .await;
+        let is_latest = |v: &str| {
+            latest
+                .as_deref()
+                .and_then(msix::parse_version)
+                .zip(msix::parse_version(v))
+                .is_some_and(|(want, have)| have >= want)
+        };
+        if let Some(v) = msix::installed_version(&identity.name).await?
+            && is_latest(&v)
+        {
+            self.record_msix(r, &identity.name, &v)?;
+            return Ok(v);
+        }
+
+        let file = self
+            .home
+            .join("cache")
+            .join(format!("{}-{arch}.msix", r.id));
+        // 上次下载好但没装成（例如应用正在运行）时直接复用，下面照样完整校验
+        let reusable =
+            file.is_file() && msix::read_manifest(&file).is_ok_and(|m| is_latest(&m.version));
+        if !reusable {
+            on(Event::Step {
+                step: Step::Download,
+            });
+            let progress = |downloaded, total| {
+                on(Event::Download {
+                    what: r.name.clone(),
+                    downloaded,
+                    total,
+                })
+            };
+            let urls = [crate::env::expand_url(url, arch)];
+            self.dl
+                .download(&urls, &file, pr.verify.sha256.as_deref(), &progress)
+                .await?;
+        }
+
+        on(Event::Step { step: Step::Verify });
+        let checked = async {
+            msix::verify_signature(&file, signer).await?;
+            let m = msix::read_manifest(&file)?;
+            msix::check_manifest(&m, identity, arch, &self.env.os_version)?;
+            Ok::<_, MsixError>(m)
+        }
+        .await;
+        let manifest = match checked {
+            Ok(m) => m,
+            Err(e) => {
+                // 没通过校验的文件不留在磁盘上
+                let _ = tokio::fs::remove_file(&file).await;
+                return Err(e.into());
+            }
+        };
+
+        on(Event::Step {
+            step: Step::InstallApp,
+        });
+        msix::install(&file).await?;
+        self.record_msix(r, &identity.name, &manifest.version)?;
+        let _ = tokio::fs::remove_file(&file).await;
+        Ok(manifest.version)
+    }
+
+    fn record_msix(&self, r: &Recipe, name: &str, version: &str) -> io::Result<()> {
+        let mut state = State::load(&self.home)?;
+        state.tools.insert(
+            r.id.clone(),
+            ToolState::Msix {
+                name: name.into(),
+                version: version.into(),
+                installed_at: now_secs(),
+            },
+        );
+        state.save(&self.home)
     }
 
     async fn ensure_node(
@@ -214,12 +334,21 @@ impl Engine {
     pub async fn uninstall(&self, r: &Recipe, on: EventFn<'_>) -> Result<(), EngineError> {
         let _lock = InstallLock::acquire(&self.home)?.ok_or(EngineError::Busy)?;
         let mut state = State::load(&self.home)?;
+        if let Some(ToolState::Msix { name, .. }) = state.tools.get(&r.id) {
+            on(Event::Step {
+                step: Step::RemovePackage,
+            });
+            msix::uninstall(name).await?;
+            state.tools.remove(&r.id);
+            state.save(&self.home)?;
+            return Ok(());
+        }
         let (package, commands) = match state.tools.get(&r.id) {
             Some(ToolState::Npm {
                 package, commands, ..
             }) => (package.clone(), commands.clone()),
             // 记录丢失但包还在（例如手动删了 state.json）：按清单和包信息卸载
-            None => match self.platform_recipe(r).map(|(_, pr)| &pr.source) {
+            _ => match self.platform_recipe(r).map(|(_, pr)| &pr.source) {
                 Some(Source::Npm { package, .. })
                     if npm::package_dir(&npm::prefix(&self.home), package).exists() =>
                 {
@@ -335,12 +464,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn binary_methods_are_not_yet_supported() {
+    async fn unimplemented_methods_are_reported() {
         let home = tempfile::tempdir().unwrap();
         let e = engine(home.path(), Some(Platform::Windows));
+        let mut r = recipe("chatgpt");
+        r.platforms.windows.as_mut().unwrap().method = Method::Msi;
         assert!(matches!(
-            e.install(&recipe("chatgpt"), &|_| {}).await,
-            Err(EngineError::MethodNotYet("msix"))
+            e.install(&r, &|_| {}).await,
+            Err(EngineError::MethodNotYet("msi"))
         ));
     }
 

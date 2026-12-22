@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../schemas/recipe.schema.json
 # Windows 安装方式参考 zktww/chatgpt-installer（MIT）：官方 MSIX + 微软签名与包身份校验。
-# TODO(M2)：核实包名是否为 OpenAI.Codex，以及是否需要单独安装 VCLibs / WindowsAppRuntime。
+# 已向微软商店目录核实（2026-12-22）：包名为 OpenAI.Codex，没有 VCLibs 等框架依赖，要求 Windows 10 2004 以上。
 # TODO(M5)：补充 macOS（官方 dmg + OpenAI 的 Apple Team ID，需核实后填写）。
 id: chatgpt
 name: ChatGPT
