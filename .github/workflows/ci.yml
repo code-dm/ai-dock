@@ -43,6 +43,59 @@ jobs:
       - run: cargo xtask schema --check
       - run: cargo xtask recipes
 
+  # 后台服务端：用真实的 PostgreSQL 跑接口测试（core 任务里没有数据库，这些测试会跳过）
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: 接口测试
+        run: |
+          set -o pipefail
+          cargo test -p aidock-server 2>&1 | tee server-test.log
+          if grep '跳过' server-test.log; then echo "::error::数据库测试没有运行"; exit 1; fi
+
+  # 管理页面和部署配置
+  admin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/admin/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/admin/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/admin
+      - run: pnpm typecheck && pnpm test && pnpm build
+        working-directory: apps/admin
+      - name: 检查 docker compose 配置
+        run: docker compose --env-file .env.example config -q
+        working-directory: deploy
+        env:
+          POSTGRES_PASSWORD: ci-only
+      # 构建镜像要好几分钟，只在手动触发时检查
+      - name: 构建镜像
+        if: github.event_name == 'workflow_dispatch'
+        run: docker compose --env-file .env.example build
+        working-directory: deploy
+        env:
+          POSTGRES_PASSWORD: ci-only
+
   # 安装脚本：语法检查与 PATH / aidock.cmd 逻辑测试（ubuntu 镜像自带 shellcheck 与 pwsh）
   scripts:
     runs-on: ubuntu-latest
@@ -86,8 +139,9 @@ jobs:
         working-directory: apps/desktop
       - run: pnpm typecheck && pnpm test
         working-directory: apps/desktop
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # 服务端只部署在 Linux 上，由 server 任务测试
+      - run: cargo clippy --workspace --exclude aidock-server --all-targets -- -D warnings
+      - run: cargo test --workspace --exclude aidock-server
       # 用发布配置构建（含内置命令和 updater 插件），提前发现只在打 tag 时才暴露的问题
       - run: cargo xtask sidecar
       - name: tauri build（发布配置，不打包）

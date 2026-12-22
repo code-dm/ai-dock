@@ -1,6 +1,7 @@
 /target
 **/node_modules
 apps/desktop/dist
+apps/admin/dist
 apps/desktop/src-tauri/gen
 *.pem
 *.key
@@ -14,3 +15,9 @@ apps/desktop/tauri-build.log
 
 # Claude Code 的临时工作副本
 .claude/worktrees/
+
+# 部署服务器上的密码、证书和清单
+/deploy/.env
+/deploy/certs/*
+/deploy/catalog/*
+!/deploy/*/.gitkeep
