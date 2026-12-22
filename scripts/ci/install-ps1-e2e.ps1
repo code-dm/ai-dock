@@ -41,7 +41,8 @@ function Assert-Clean {
     if (Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'aidock-install-*') { Fail '留下了临时文件' }
 }
 
-$pathBefore = RawPath
+# 末尾多余的分号不影响使用，安装脚本会顺手去掉
+$pathBefore = (RawPath).TrimEnd(';')
 foreach ($shell in 'powershell', 'pwsh') {
     Step "${shell}：没有正式签名时拒绝安装"
     $env:AIDOCK_ALLOW_UNSIGNED = ''
@@ -57,7 +58,8 @@ foreach ($shell in 'powershell', 'pwsh') {
     if ((Version) -ne $Old) { Fail "版本不对：$(Version)" }
     $first = Wait-App
     In-NewTerminal 'aidock --version'
-    if ((RawPath) -ne (@($pathBefore.TrimEnd(';'), '%USERPROFILE%\.aidock\bin') | Where-Object { $_ }) -join ';') { Fail "PATH 不对：$(RawPath)" }
+    $want = (@($pathBefore, '%USERPROFILE%\.aidock\bin') | Where-Object { $_ }) -join ';'
+    if ((RawPath) -ne $want) { Fail "PATH 不对：$(RawPath)" }
     Assert-Clean
 
     Step "${shell}：AIDock 开着的时候升级到最新版 $New"
