@@ -109,9 +109,7 @@ ul {
 .mark {
   width: 24px;
   height: 24px;
-  border-radius: 7px;
-  background: var(--brand);
-  fill: var(--on-brand);
+  fill: #fede04;
 }
 
 main {

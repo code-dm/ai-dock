@@ -17,7 +17,15 @@ export function LoginPage({ onLogin }: { onLogin: (me: Me) => void }) {
   };
   return (
     <Flex justify="center" align="center" style={{ minHeight: "100vh", background: "#f5f5f5" }}>
-      <Card title="AIDock 管理后台" style={{ width: 360 }}>
+      <Card
+        title={
+          <Flex align="center" gap={10}>
+            <img src="/icon.svg" alt="" width={28} />
+            AIDock 管理后台
+          </Flex>
+        }
+        style={{ width: 360 }}
+      >
         <Form layout="vertical" requiredMark={false} onFinish={submit}>
           {error && (
             <Form.Item>

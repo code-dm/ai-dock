@@ -88,6 +88,7 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     <Layout style={{ minHeight: "100vh" }}>
       <Layout.Sider theme="light" breakpoint="lg" collapsedWidth={64}>
         <Typography.Title level={4} style={{ margin: 16, whiteSpace: "nowrap", overflow: "hidden" }}>
+          <img src="/icon.svg" alt="" width={32} style={{ verticalAlign: "middle", marginRight: 10 }} />
           AIDock
         </Typography.Title>
         <Menu
