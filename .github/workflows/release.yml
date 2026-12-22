@@ -51,6 +51,8 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       AIDOCK_BUILTIN_CATALOG_VERSION: ${{ needs.prepare.outputs.catalog_version }}
+      # 后台地址；没有配置时，客服、统计、灰度更新等功能关闭
+      AIDOCK_API_URL: ${{ vars.API_BASE_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -123,6 +125,8 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       AIDOCK_BUILTIN_CATALOG_VERSION: ${{ needs.prepare.outputs.catalog_version }}
+      # 后台地址；没有配置时，客服、统计、灰度更新等功能关闭
+      AIDOCK_API_URL: ${{ vars.API_BASE_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

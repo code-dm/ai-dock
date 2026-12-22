@@ -62,6 +62,8 @@ fn install_cli() -> Result<String, String> {
 struct UpdateInfo {
     version: String,
     notes: Option<String>,
+    /// 旧版本有严重问题，需要尽快更新。
+    mandatory: bool,
 }
 
 /// 只有发布版的配置（tauri.release.conf.json）里才启用自动更新。
@@ -69,19 +71,27 @@ fn updater_enabled(app: &AppHandle) -> bool {
     app.config().plugins.0.contains_key("updater")
 }
 
+/// 查询新版本。配置了后台时由后台决定（灰度、下线），否则读 CDN 上的 latest.json。
+/// 后台连不上时不改用 latest.json，否则已经下线的版本又会推送出去。
+async fn find_update(
+    app: &AppHandle,
+) -> Result<Option<tauri_plugin_updater::Update>, Box<dyn std::error::Error + Send + Sync>> {
+    use tauri_plugin_updater::UpdaterExt;
+    let mut builder = app.updater_builder();
+    if let Some(url) = app.state::<Tools>().remote().and_then(|r| r.update_url()) {
+        builder = builder.endpoints(vec![url.parse()?])?;
+    }
+    Ok(builder.build()?.check().await?)
+}
+
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
-    use tauri_plugin_updater::UpdaterExt;
     if !updater_enabled(&app) {
         return Ok(None);
     }
-    let update = app
-        .updater()
-        .map_err(|e| e.to_string())?
-        .check()
-        .await
-        .map_err(|e| e.to_string())?;
+    let update = find_update(&app).await.map_err(|e| e.to_string())?;
     Ok(update.map(|u| UpdateInfo {
+        mandatory: u.raw_json["mandatory"] == true,
         version: u.version,
         notes: u.body,
     }))
@@ -90,7 +100,6 @@ async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
 /// 下载并安装更新，成功后重启应用。
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
-    use tauri_plugin_updater::UpdaterExt;
     if !updater_enabled(&app) {
         return Err("当前版本未启用自动更新".into());
     }
@@ -98,10 +107,7 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     if app.state::<Tools>().busy() {
         return Err("正在安装或卸载工具，请等它完成后再更新".into());
     }
-    let update = app
-        .updater()
-        .map_err(|e| e.to_string())?
-        .check()
+    let update = find_update(&app)
         .await
         .map_err(|e| e.to_string())?
         .ok_or("已经是最新版本")?;
@@ -139,6 +145,12 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 handle.state::<Tools>().keep_updated().await;
             });
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let tools = handle.state::<Tools>();
+                let changed = || drop(handle.emit("config-changed", ()));
+                tools.keep_config_updated(changed).await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -157,6 +169,10 @@ pub fn run() {
             tools::open_homepage,
             tools::diagnose,
             tools::fix,
+            tools::contact,
+            tools::open_support,
+            tools::privacy,
+            tools::set_stats,
             tools::storage,
             tools::cleanup
         ])

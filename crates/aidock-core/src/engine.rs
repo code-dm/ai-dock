@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use aidock_types::{Dependency, Method, Platform, PlatformRecipe, Recipe, Source};
+use aidock_types::{Dependency, EventErrorKind, Method, Platform, PlatformRecipe, Recipe, Source};
 use serde::Serialize;
 
 use crate::detect::{self, Status};
@@ -130,7 +130,9 @@ impl EngineError {
     pub fn kind(&self) -> ErrorKind {
         use EngineError as E;
         match self {
-            E::Cancelled | E::WinApp(WinAppError::Cancelled) => ErrorKind::Cancelled,
+            E::Cancelled
+            | E::WinApp(WinAppError::Cancelled)
+            | E::MacApp(MacAppError::Cancelled) => ErrorKind::Cancelled,
             E::WinApp(WinAppError::Running(_)) | E::MacApp(MacAppError::Running(_)) => {
                 ErrorKind::Running
             }
@@ -139,6 +141,26 @@ impl EngineError {
             E::NoSpace { .. } => ErrorKind::Space,
             E::Busy | E::WinApp(WinAppError::InstallerBusy) => ErrorKind::Busy,
             _ => ErrorKind::Other,
+        }
+    }
+
+    /// 上报匿名统计时用的分类，比 [`ErrorKind`] 细一些。
+    pub fn event_kind(&self) -> EventErrorKind {
+        use EngineError as E;
+        match self {
+            E::Msix(MsixError::BadSignature(_) | MsixError::WrongSigner(_))
+            | E::MacApp(MacAppError::BadSignature(_)) => EventErrorKind::Signature,
+            E::Unsupported(_)
+            | E::MethodNotYet(_)
+            | E::OsTooOld { .. }
+            | E::MacApp(MacAppError::OsTooOld { .. }) => EventErrorKind::Unsupported,
+            _ => match self.kind() {
+                ErrorKind::Running => EventErrorKind::Running,
+                ErrorKind::Network => EventErrorKind::Network,
+                ErrorKind::Space => EventErrorKind::Space,
+                ErrorKind::Busy => EventErrorKind::Busy,
+                ErrorKind::Cancelled | ErrorKind::Other => EventErrorKind::Other,
+            },
         }
     }
 }
@@ -261,7 +283,7 @@ impl Engine {
         self.dl.client()
     }
 
-    pub(crate) fn downloader(&self) -> &Downloader {
+    pub fn downloader(&self) -> &Downloader {
         &self.dl
     }
 

@@ -1,14 +1,4 @@
-import support from "../support.json";
-
-/** 内置的客服信息；后台上线后由远程配置覆盖。留空的项不显示。 */
-const CONTACT: [string, string][] = [
-  ["客服微信", support.wechat],
-  ["客服电话", support.phone],
-  ["服务时间", support.hours],
-  ...(support.groups as { name: string; number: string }[]).map(
-    (g): [string, string] => [g.name, g.number],
-  ),
-];
+import { ContactPanel } from "./Contact";
 
 const FAQ = [
   {
@@ -38,26 +28,13 @@ const FAQ = [
 ];
 
 export function HelpPage() {
-  const contact = CONTACT.filter(([, v]) => v);
   return (
     <>
       <header className="page-head">
         <h1>帮助</h1>
         <p className="muted">常见问题的解决办法。</p>
       </header>
-      {contact.length > 0 && (
-        <section className="panel">
-          <h2>联系客服</h2>
-          <dl>
-            {contact.map(([k, v]) => (
-              <div key={k} className="contents">
-                <dt>{k}</dt>
-                <dd className="selectable">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      )}
+      <ContactPanel />
       <div className="faq">
         {FAQ.map(({ q, a }) => (
           <details key={q}>

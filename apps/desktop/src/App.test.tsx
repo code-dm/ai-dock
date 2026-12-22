@@ -4,7 +4,7 @@ import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "
 import { afterEach, beforeEach, expect, test } from "vitest";
 import App from "./App";
 import { formatEta, formatSize } from "./format";
-import { setup, type Mock } from "./mock";
+import { setup, TOOLS, type Mock } from "./mock";
 
 // Windows 的定时器最短约 16 毫秒，模拟下载要一两秒，默认的 1 秒等待不够
 configure({ asyncUtilTimeout: 8000 });
@@ -133,6 +133,77 @@ test("安装过程中关闭窗口会先确认", async () => {
   const dialog = await screen.findByRole("dialog", { name: /确定要退出吗/ });
   click(dialog, "仍然退出");
   await waitFor(() => expect(count("quit")).toBe(1));
+});
+
+/** 换一种后台状态后重新打开应用 */
+function reopen(change: (m: Mock) => void) {
+  cleanup();
+  change(mock);
+  render(<App />);
+}
+
+test("第一次启动时询问是否同意统计，选过之后不再问", async () => {
+  await card("豆包");
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  reopen((m) => (m.privacy = { available: true, stats: null }));
+  const dialog = await screen.findByRole("dialog", { name: /改进 AIDock/ });
+  expect(count("set_stats")).toBe(0);
+  click(dialog, "不同意");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mock.privacy.stats).toBe(false);
+
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  const box = await screen.findByRole<HTMLInputElement>("checkbox", { name: /匿名安装统计/ });
+  expect(box.checked).toBe(false);
+  fireEvent.click(box);
+  await waitFor(() => expect(box.checked).toBe(true));
+  expect(mock.privacy.stats).toBe(true);
+
+  // 没有统计功能的版本：不询问
+  reopen((m) => (m.privacy = { available: false, stats: null }));
+  await card("豆包");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("帮助页显示客服和交流群，过期的二维码不显示", async () => {
+  mock.contact!.groups.push({
+    name: "旧群",
+    number: "20000",
+    qr: { kind: "group", image_url: "https://example.com/old.png", expires_at: 1 },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "帮助" }));
+  const support = await screen.findByRole("region", { name: "联系客服" });
+  within(support).getByText("example-wechat");
+  within(support).getByAltText("客服微信二维码");
+  expect(within(support).queryByText("客服电话")).toBeNull();
+  click(support, "在线咨询");
+  await waitFor(() => expect(count("open_support")).toBe(1));
+
+  const groups = screen.getByRole("region", { name: "交流群" });
+  expect(within(groups).queryByAltText("旧群二维码")).toBeNull();
+  within(groups).getByText("群号 20000");
+  // 图片加载失败（比如断网）时有文字说明
+  fireEvent.error(within(groups).getByAltText("AIDock 交流一群二维码"));
+  within(groups).getByText(/二维码加载失败/);
+});
+
+test("推荐的工具放在最前面，不重复出现", async () => {
+  await card("豆包");
+  reopen(() => {
+    TOOLS.find((t) => t.id === "doubao")!.featured = true;
+    mock = setup(2);
+  });
+  const top = await screen.findByRole("region", { name: "推荐" });
+  within(top).getByRole("article", { name: "豆包" });
+  expect(screen.getAllByRole("article", { name: "豆包" })).toHaveLength(1);
+  TOOLS.find((t) => t.id === "doubao")!.featured = false;
+});
+
+test("有严重问题的旧版本会提醒尽快更新", async () => {
+  reopen((m) => (m.update = { version: "0.2.0", notes: null, mandatory: true }));
+  await screen.findByText("请尽快更新 AIDock 到 0.2.0");
+  await card("豆包");
 });
 
 test("大小和剩余时间的写法", () => {

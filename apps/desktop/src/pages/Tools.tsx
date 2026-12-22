@@ -32,6 +32,15 @@ const STEPS: Record<Step, string> = {
   "remove-package": "正在卸载…",
 };
 
+/** 推荐的工具单独放在最前面，不在分类里重复出现。 */
+const SECTIONS: { title: string; has: (t: Tool) => boolean }[] = [
+  { title: "推荐", has: (t) => t.featured },
+  ...GROUPS.map(({ category, title }) => ({
+    title,
+    has: (t: Tool) => !t.featured && t.category === category,
+  })),
+];
+
 type Pending = { tool: Tool; action: "install" | "uninstall" };
 
 export function ToolsPage(props: {
@@ -61,11 +70,11 @@ export function ToolsPage(props: {
         <p className="muted">选一个点“安装”，剩下的交给 AIDock。安装包都来自官方，并且会检查签名。</p>
       </header>
       {!tools && <p className="muted">正在检查已安装的工具…</p>}
-      {GROUPS.map(({ category, title }) => {
-        const list = tools?.filter((t) => t.category === category) ?? [];
+      {SECTIONS.map(({ title, has }) => {
+        const list = tools?.filter(has) ?? [];
         if (!list.length) return null;
         return (
-          <section key={category} aria-label={title}>
+          <section key={title} aria-label={title}>
             <h2 className="group">{title}</h2>
             <div className="grid">
               {list.map((tool) => (

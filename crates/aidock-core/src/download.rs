@@ -156,6 +156,19 @@ impl Downloader {
         Ok(body)
     }
 
+    /// 提交一段 JSON，不关心返回的内容。整体时限由调用方控制。
+    pub(crate) async fn post(&self, url: &str, json: Vec<u8>) -> Result<(), String> {
+        self.client
+            .post(url)
+            .header(CONTENT_TYPE, "application/json")
+            .body(json)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map(drop)
+            .map_err(|e| describe(&e.without_url()))
+    }
+
     /// 读取厂商版本接口返回的 JSON。
     pub async fn json(&self, url: &str) -> Result<serde_json::Value, DownloadError> {
         const MAX: usize = 4 * 1024 * 1024;

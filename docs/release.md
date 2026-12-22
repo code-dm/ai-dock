@@ -12,6 +12,7 @@
 | `WINDOWS_SIGN_COMMAND` | Variable | 云端 HSM 签名命令，`%1` 表示待签名的文件 | 构建未签名的包 |
 | `WINDOWS_CERT_SUBJECT` | Variable | 证书 Subject 中能唯一识别我方的部分，会写进 `install.ps1` | 脚本拒绝安装 |
 | `DOWNLOAD_BASE_URL` | Variable | 下载根地址，默认 `https://dl.aidock.cn/aidock` | 使用默认值 |
+| `API_BASE_URL` | Variable | 后台地址，例如 `https://api.example.com/api/v1`，会写进应用。必须是你自己的域名 | 不连后台：用内置客服信息，不统计，更新读 `latest.json`（不能灰度） |
 | `AIDOCK_CATALOG_KEY` | Secret | 工具清单的签名私钥，见[发布工具清单](#发布工具清单) | 不发布在线清单 |
 | `CDN_PROVIDER` | Variable | 设置后上传到国内 CDN（上传步骤尚未实现） | 只发布到 GitHub Release；清单只保存为产物 |
 

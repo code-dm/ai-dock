@@ -80,7 +80,7 @@ docker compose exec server aidock-server create-admin --username <用户名>
 | 发布新版本 | "版本发布" → 登记新版本 → 粘贴 `latest.json` 的内容 → 设置灰度比例 → 发布 |
 | 更换证书 | 覆盖 `deploy/certs/` 里的文件，然后运行 `docker compose restart nginx` |
 
-- 修改后，客户端最多晚 1 分钟左右能拿到新内容（客户端自己的刷新间隔另算）。
+- 修改后，服务器约 1 分钟后返回新内容；AIDock 启动时和之后每 30 分钟更新一次。
 - 灰度比例先设为 10%，观察"概览"里的失败情况，没有问题再调到 100%。
 - 下线一个版本，只是不再推送给还没更新的用户，已经更新的用户不会退回旧版本。
 

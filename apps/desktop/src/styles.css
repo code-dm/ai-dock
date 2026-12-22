@@ -268,6 +268,10 @@ button.nav[aria-current] {
   margin: 0;
 }
 
+.banner.urgent {
+  background: var(--warn-soft);
+}
+
 .card-top {
   display: flex;
   align-items: center;
@@ -594,4 +598,50 @@ dt {
 .faq p {
   padding: 0 16px 14px;
   color: var(--muted);
+}
+
+.contact {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.groups {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.qr {
+  margin: 8px 0 0;
+  text-align: center;
+}
+
+.contact .qr {
+  margin: 0;
+}
+
+/* 二维码要有白色边距，深色模式下才能扫 */
+.qr img {
+  display: block;
+  margin: 0 auto 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  object-fit: contain;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.dialog-body p + p {
+  margin-top: 10px;
 }

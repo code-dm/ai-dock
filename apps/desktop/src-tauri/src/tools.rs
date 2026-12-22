@@ -12,7 +12,10 @@ use aidock_core::engine::{
 };
 use aidock_core::launch;
 use aidock_core::online::{self, Store, ToolList};
-use aidock_core::types::{Category, Recipe};
+use aidock_core::remote::{Remote, Settings};
+use aidock_core::types::{
+    Category, EventAction, EventResult, InstallEvent, PublicConfig, Recipe, ToolDisplay,
+};
 use serde::Serialize;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -24,6 +27,8 @@ pub struct Tools {
     engine: Result<Arc<Engine>, String>,
     /// 正在使用的清单，只在界面刷新工具列表时更换。
     list: Mutex<Arc<ToolList>>,
+    /// AIDock 自己的后台；没有配置时相关功能全部关闭。
+    remote: Option<Remote>,
     /// 正在进行的安装或卸载。
     job: Mutex<Option<Arc<Cancel>>>,
 }
@@ -71,6 +76,8 @@ pub struct Tool {
     status: ToolStatus,
     /// 由 AIDock 安装，可以更新和卸载。
     managed: bool,
+    /// 放在推荐位。
+    featured: bool,
 }
 
 /// 任务结束（包括出错、被取消）时自动清除“正在进行”的标记。
@@ -93,6 +100,7 @@ impl Tools {
             },
         };
         Tools {
+            remote: engine.as_ref().ok().map(|e| Remote::new(e.home())),
             engine,
             list: Mutex::new(Arc::new(list)),
             job: Mutex::new(None),
@@ -160,6 +168,48 @@ impl Tools {
             online::keep_updated(engine).await;
         }
     }
+
+    /// 在后台定期获取客服、交流群、工具展示等配置，有变化时调用 `changed`。
+    pub async fn keep_config_updated(&self, changed: impl Fn()) {
+        if let (Ok(engine), Some(remote)) = (&self.engine, &self.remote) {
+            remote.keep_updated(engine.downloader(), changed).await;
+        }
+    }
+
+    pub fn remote(&self) -> Option<&Remote> {
+        self.remote.as_ref().filter(|r| r.enabled())
+    }
+
+    fn config(&self) -> Option<PublicConfig> {
+        self.remote()?.config()
+    }
+
+    /// 上报匿名统计（用户同意过才会真的发送）。在后台进行，不耽误界面。
+    fn report<T>(&self, id: &str, action: EventAction, result: &Result<T, EngineError>) {
+        let (Ok(engine), Some(remote)) = (&self.engine, self.remote()) else {
+            return;
+        };
+        let Some(platform) = engine.environment().platform else {
+            return;
+        };
+        let (result, error_kind) = match result {
+            Ok(_) => (EventResult::Success, None),
+            Err(e) if e.kind() == ErrorKind::Cancelled => (EventResult::Cancelled, None),
+            Err(e) => (EventResult::Failure, Some(e.event_kind())),
+        };
+        let event = InstallEvent {
+            tool_id: id.to_string(),
+            action,
+            result,
+            error_kind,
+            platform,
+            app_version: env!("CARGO_PKG_VERSION").into(),
+        };
+        let (engine, remote) = (engine.clone(), remote.clone());
+        tauri::async_runtime::spawn(async move {
+            remote.report(engine.downloader(), &event).await;
+        });
+    }
 }
 
 /// 把引擎事件转发给界面，下载进度限制频率。
@@ -199,7 +249,7 @@ pub async fn list_tools(tools: State<'_, Tools>) -> Result<Vec<Tool>, ErrorInfo>
     let mut recipes = list.recipes.clone();
     recipes.extend(list.delisted(engine));
     let statuses = engine.statuses(&recipes).await;
-    Ok(recipes
+    let shown = recipes
         .iter()
         .zip(statuses)
         // 已经下架，电脑上也没有了：不再显示
@@ -218,8 +268,74 @@ pub async fn list_tools(tools: State<'_, Tools>) -> Result<Vec<Tool>, ErrorInfo>
                 .map(str::to_string),
             status,
             managed: engine.managed(r),
+            featured: false,
         })
-        .collect())
+        .collect();
+    let display = tools.config().map(|c| c.tools).unwrap_or_default();
+    Ok(arrange(shown, &display))
+}
+
+/// 按后台的设置排序、推荐、改分类、隐藏停用的工具。只影响显示。
+fn arrange(tools: Vec<Tool>, display: &[ToolDisplay]) -> Vec<Tool> {
+    let mut out: Vec<(usize, Tool)> = tools
+        .into_iter()
+        .filter_map(|mut t| {
+            let Some(at) = display.iter().position(|d| d.id == t.id) else {
+                // 后台还没有设置过的新工具排在最后
+                return Some((usize::MAX, t));
+            };
+            let d = &display[at];
+            // 已经装好的不隐藏，否则用户没法在这里打开和卸载它
+            if !d.enabled && !matches!(t.status, ToolStatus::Installed { .. }) {
+                return None;
+            }
+            t.featured = d.enabled && d.featured;
+            t.category = d.category.unwrap_or(t.category);
+            Some((at, t))
+        })
+        .collect();
+    out.sort_by_key(|(at, _)| *at);
+    out.into_iter().map(|(_, t)| t).collect()
+}
+
+/// 客服和交流群。没有配置后台、还没有拿到过配置时返回空，界面改用内置的默认信息。
+#[tauri::command]
+pub fn contact(tools: State<'_, Tools>) -> Option<PublicConfig> {
+    let mut config = tools.config()?;
+    let platform = tools.engine.as_ref().ok()?.environment().platform?;
+    config.groups.retain(|g| g.platforms.contains(&platform));
+    Some(config)
+}
+
+/// 打开企业微信客服。网址从后端的配置里取，网页内容不能指定要打开什么。
+#[tauri::command]
+pub fn open_support(tools: State<'_, Tools>) -> Result<(), ErrorInfo> {
+    let url = tools.config().and_then(|c| c.support.wecom_url);
+    launch::open_url(&url.unwrap_or_default()).map_err(|e| EngineError::from(e).into())
+}
+
+#[derive(Serialize)]
+pub struct Privacy {
+    /// 有没有配置统计功能；没有时不需要询问用户。
+    available: bool,
+    /// 用户的选择；空表示还没有问过。
+    stats: Option<bool>,
+}
+
+#[tauri::command]
+pub fn privacy(tools: State<'_, Tools>) -> Result<Privacy, ErrorInfo> {
+    Ok(Privacy {
+        available: tools.remote().is_some(),
+        stats: Settings::load(tools.engine()?.home()).stats,
+    })
+}
+
+#[tauri::command]
+pub fn set_stats(tools: State<'_, Tools>, allow: bool) -> Result<(), ErrorInfo> {
+    let home = tools.engine()?.home();
+    let mut s = Settings::load(home);
+    s.stats = Some(allow);
+    s.save(home).map_err(|e| EngineError::from(e).into())
 }
 
 /// 安装前的信息：版本、大小、磁盘空间。
@@ -237,7 +353,14 @@ pub async fn install(
     let (engine, recipe) = (tools.engine()?, tools.find(&id)?);
     let job = tools.start()?;
     let on = forward(on_event);
-    Ok(engine.install_cancellable(&recipe, &on, &job.1).await?)
+    let action = if engine.managed(&recipe) {
+        EventAction::Update
+    } else {
+        EventAction::Install
+    };
+    let result = engine.install_cancellable(&recipe, &on, &job.1).await;
+    tools.report(&id, action, &result);
+    Ok(result?)
 }
 
 #[tauri::command]
@@ -249,7 +372,9 @@ pub async fn uninstall(
     let (engine, recipe) = (tools.engine()?, tools.find_installed(&id)?);
     let _job = tools.start()?;
     let on = forward(on_event);
-    Ok(engine.uninstall(&recipe, &on).await?)
+    let result = engine.uninstall(&recipe, &on).await;
+    tools.report(&id, EventAction::Uninstall, &result);
+    Ok(result?)
 }
 
 /// 取消正在进行的下载。返回 `false` 表示已经开始安装，不能取消。
@@ -315,6 +440,53 @@ mod tests {
         assert_eq!(e.message, "下载失败");
         assert_eq!(e.detail.as_deref(), Some("https://a：连接超时"));
         assert_eq!(ErrorInfo::new(ErrorKind::Other, "出错了").detail, None);
+    }
+
+    #[test]
+    fn follows_the_display_settings() {
+        let tool = |id: &str, installed: bool| Tool {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+            category: Category::Chat,
+            homepage: String::new(),
+            notes: None,
+            command: None,
+            status: if installed {
+                ToolStatus::Installed { version: None }
+            } else {
+                ToolStatus::NotInstalled
+            },
+            managed: false,
+            featured: false,
+        };
+        let show = |id: &str, enabled, featured, category| ToolDisplay {
+            id: id.into(),
+            enabled,
+            sort: 0,
+            featured,
+            category,
+        };
+        let all = || {
+            vec![
+                tool("a", false),
+                tool("b", false),
+                tool("c", true),
+                tool("d", false),
+            ]
+        };
+        let display = [
+            show("d", true, true, Some(Category::Coding)),
+            show("gone", true, true, None),
+            show("c", false, true, None),
+            show("b", false, false, None),
+        ];
+        let out = arrange(all(), &display);
+        // b 停用了；c 也停用，但已经装着，所以还在，只是不再推荐；a 没有设置过，排在最后
+        let ids: Vec<_> = out.iter().map(|t| (t.id.as_str(), t.featured)).collect();
+        assert_eq!(ids, [("d", true), ("c", false), ("a", false)]);
+        assert_eq!(out[0].category, Category::Coding);
+        assert_eq!(arrange(all(), &[]).len(), 4);
     }
 
     #[test]

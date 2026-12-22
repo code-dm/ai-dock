@@ -11,6 +11,7 @@ import {
   type Storage,
 } from "../api";
 import { formatSize } from "../format";
+import { PrivacyPanel } from "../privacy";
 import { ErrorText } from "../ui";
 
 export function SettingsPage({ env, busy }: { env: EnvironmentInfo | null; busy: boolean }) {
@@ -21,10 +22,10 @@ export function SettingsPage({ env, busy }: { env: EnvironmentInfo | null; busy:
       </header>
       <StoragePanel busy={busy} />
       <CliPanel />
+      <PrivacyPanel />
       <section className="panel">
         <h2>关于 AIDock</h2>
         <p>AIDock 协助你安装 AI 工具。各工具由其开发公司提供，使用时请遵守它们的条款。</p>
-        <p className="muted">AIDock 不收集你的个人信息和使用数据。</p>
         {env && (
           <p className="muted selectable">
             版本 {env.appVersion}，{env.osName} {env.osVersion}（{env.arch ?? "未知架构"}）

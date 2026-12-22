@@ -16,6 +16,7 @@ import { DoctorPage } from "./pages/Doctor";
 import { HelpPage } from "./pages/Help";
 import { SettingsPage } from "./pages/Settings";
 import { ToolsPage } from "./pages/Tools";
+import { StatsPrompt } from "./privacy";
 import { TaskQueue, useBusy } from "./tasks";
 import { Dialog, ErrorText, Icon, type IconName } from "./ui";
 
@@ -50,6 +51,14 @@ export default function App() {
     getEnvironment().then(setEnv, () => {});
     void reload();
   }, [reload]);
+
+  // 后台改了工具的显示方式；正在安装时不刷新，装完会刷新
+  useEffect(() => {
+    const off = listen("config-changed", () => {
+      if (!queue.busy()) void reload();
+    });
+    return () => void off.then((f) => f());
+  }, [queue, reload]);
 
   // 从别处回到 AIDock 时刷新，用户可能刚手动装好或卸载了什么
   const last = useRef(Date.now());
@@ -94,6 +103,7 @@ export default function App() {
         {page === "help" && <HelpPage />}
         {page === "settings" && <SettingsPage env={env} busy={busy} />}
       </main>
+      <StatsPrompt />
       <CloseGuard />
     </div>
   );
@@ -122,9 +132,14 @@ function UpdateBanner({ busy }: { busy: boolean }) {
   };
 
   return (
-    <section className="panel banner">
+    <section className={update.mandatory ? "panel banner urgent" : "panel banner"}>
       <div>
-        <strong>AIDock 有新版本 {update.version}</strong>
+        <strong>
+          {update.mandatory
+            ? `请尽快更新 AIDock 到 ${update.version}`
+            : `AIDock 有新版本 ${update.version}`}
+        </strong>
+        {update.mandatory && <p>当前版本有严重问题，继续使用可能装不好工具。</p>}
         {update.notes && <p className="muted">{update.notes}</p>}
         {error && <ErrorText error={error} />}
       </div>

@@ -8,8 +8,8 @@ AIDock 是一个帮助非专业用户安装 AI 工具的桌面助手，支持 Wo
 > - **M2 安装引擎（进行中）**：已支持 npm 类工具（Claude Code、Codex CLI）和桌面应用（ChatGPT、豆包、Kimi、WorkBuddy、TRAE CN）。
 >   安装方式覆盖 macOS 的 dmg / zip / pkg 和 Windows 的 MSIX / exe / msi，安装前都校验厂商签名。从微软商店接口下载还在开发。
 > - **M3 图形界面（进行中）**：工具列表、安装进度与取消、排队、打开、更新、卸载、环境诊断、清理空间、帮助。
->   客服信息填在 `apps/desktop/src/support.json`，留空的项不显示。
-> - **M4 后台（进行中）**：服务端、管理页面和部署配置已完成，客户端还没有接入远程配置。
+>   客服信息以后台填写的为准；还没连上过后台时，用 `apps/desktop/src/support.json` 里内置的（格式与 `/api/v1/config` 相同）。
+> - **M4 后台（进行中）**：服务端、管理页面、部署配置和客户端接入都已完成，还没有正式部署。
 
 ## 目录结构
 
@@ -70,6 +70,8 @@ cd apps/admin && pnpm install && pnpm dev    # 打开 http://localhost:1430
 TEST_DATABASE_URL=postgres://<用户>:<密码>@localhost:5432/postgres cargo test -p aidock-server
 ```
 
+- 客户端连哪个后台由构建时的环境变量 `AIDOCK_API_URL` 决定（只接受 https），没有设置就不联网。
+- 用户同意之前不上报统计；上报的内容见 `crates/aidock-types/src/event.rs`，要增加字段必须先改同意时的说明（`apps/desktop/src/privacy.tsx`）并重新询问。
 - 服务端**没有清单签名私钥**，`/api/v1/catalog` 只是原样返回已签名的文件。
 - 后台配置没有签名，所以只能影响显示，不能影响下载地址和安装方式。
 - 已发布的迁移文件（`crates/aidock-server/migrations/`）不能修改，要改表结构就新增一个。

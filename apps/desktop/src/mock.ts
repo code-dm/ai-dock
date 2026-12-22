@@ -1,7 +1,7 @@
 // 模拟后端：`pnpm dev` 后直接用浏览器打开即可看界面，也用于前端测试。
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Channel } from "@tauri-apps/api/core";
-import type { Check, EngineEvent, ErrorInfo, Tool } from "./api";
+import type { Check, Contact, EngineEvent, ErrorInfo, Privacy, Tool, UpdateInfo } from "./api";
 
 const MB = 1024 * 1024;
 
@@ -11,6 +11,7 @@ const tool = (t: Partial<Tool> & Pick<Tool, "id" | "name" | "category" | "descri
   command: null,
   status: { state: "not-installed" },
   managed: false,
+  featured: false,
   ...t,
 });
 
@@ -42,12 +43,36 @@ export interface Mock {
   failWith: ErrorInfo | null;
   planError: ErrorInfo | null;
   freeSpace: number;
+  contact: Contact | null;
+  privacy: Privacy;
+  update: UpdateInfo | null;
 }
+
+const QR =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#fff"/><path d="M1 1h2v2H1zM5 1h2v2H5zM1 5h2v2H1zM4 4h1v1H4zM6 6h1v1H6z"/></svg>',
+  );
+const CONTACT: Contact = {
+  support: { wechat: "example-wechat", wechat_qr_url: QR, hours: "工作日 9:00-18:00", wecom_url: "https://example.com" },
+  groups: [
+    { name: "AIDock 交流一群", number: "10000", qr: { kind: "group", image_url: QR, expires_at: Date.now() / 1000 + 86400 } },
+    { name: "AIDock 交流二群" },
+  ],
+};
 
 /** `tick` 是每一步的间隔；测试里设得很小。 */
 export function setup(tick = 120): Mock {
   const tools = structuredClone(TOOLS);
-  const mock: Mock = { calls: [], failWith: null, planError: null, freeSpace: 86_000 * MB };
+  const mock: Mock = {
+    calls: [],
+    failWith: null,
+    planError: null,
+    freeSpace: 86_000 * MB,
+    contact: CONTACT,
+    privacy: { available: true, stats: false },
+    update: null,
+  };
   let cancelled = false;
   let storage = { cache: 312 * MB, runtime: 118 * MB, runtime_in_use: false };
   const wait = (ms = tick) => new Promise((r) => setTimeout(r, ms));
@@ -92,7 +117,7 @@ export function setup(tick = 120): Mock {
   mockIPC(
     async (cmd, payload) => {
       mock.calls.push(cmd);
-      const args = (payload ?? {}) as { id: string; onEvent: Channel<EngineEvent> };
+      const args = (payload ?? {}) as { id: string; allow: boolean; onEvent: Channel<EngineEvent> };
       switch (cmd) {
         case "environment":
           return { appVersion: "0.1.0", osName: "Windows", osVersion: "10.0.26100", platform: "windows", arch: "x64" };
@@ -101,6 +126,13 @@ export function setup(tick = 120): Mock {
         case "install_cli":
           return "aidock";
         case "check_update":
+          return mock.update;
+        case "contact":
+          return mock.contact;
+        case "privacy":
+          return { ...mock.privacy };
+        case "set_stats":
+          mock.privacy.stats = args.allow;
           return null;
         case "list_tools":
           return structuredClone(tools);

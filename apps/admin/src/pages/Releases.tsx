@@ -200,7 +200,7 @@ function SettingsDialog({ release, onClose }: { release: Release; onClose: (chan
           name="mandatory"
           label="强制更新"
           valuePropName="checked"
-          extra="比它旧的客户端必须更新后才能继续使用，只在有严重问题时打开。"
+          extra="比它旧的客户端会一直显示“请尽快更新”的醒目提醒，但仍然可以使用。只在旧版本有严重问题时打开。"
         >
           <Switch />
         </Form.Item>

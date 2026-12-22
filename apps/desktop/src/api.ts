@@ -19,6 +19,8 @@ export interface CliStatus {
 export interface UpdateInfo {
   version: string;
   notes: string | null;
+  /** 旧版本有严重问题，需要尽快更新 */
+  mandatory: boolean;
 }
 
 export type Category = "chat" | "office" | "coding";
@@ -41,6 +43,33 @@ export interface Tool {
   status: ToolStatus;
   /** 由 AIDock 安装，可以更新和卸载 */
   managed: boolean;
+  /** 放在推荐位 */
+  featured: boolean;
+}
+
+/** 与 aidock-types 的 `PublicConfig` 对应，只含本页用到的部分。没有填写的项不返回。 */
+export interface Contact {
+  support: {
+    wechat?: string;
+    wechat_qr_url?: string;
+    phone?: string;
+    hours?: string;
+    wecom_url?: string;
+  };
+  groups: Group[];
+}
+
+export interface Group {
+  name: string;
+  number?: string;
+  qr?: { kind: string; image_url: string; expires_at?: number };
+}
+
+export interface Privacy {
+  /** 有没有统计功能；没有时不需要询问 */
+  available: boolean;
+  /** null 表示还没有问过 */
+  stats: boolean | null;
 }
 
 export type Step =
@@ -133,5 +162,10 @@ export const openHomepage = (id: string) => invoke<void>("open_homepage", { id }
 export const diagnose = () => invoke<Diagnosis>("diagnose");
 /** 返回给用户看的结果 */
 export const fix = (what: NonNullable<Check["fix"]>) => invoke<string>("fix", { what });
+/** 从来没有拿到过后台配置时返回 null */
+export const getContact = () => invoke<Contact | null>("contact");
+export const openSupport = () => invoke<void>("open_support");
+export const getPrivacy = () => invoke<Privacy>("privacy");
+export const setStats = (allow: boolean) => invoke<void>("set_stats", { allow });
 export const getStorage = () => invoke<Storage>("storage");
 export const cleanup = () => invoke<Storage>("cleanup");
