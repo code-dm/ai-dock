@@ -4,18 +4,21 @@
 //! * `recipes`：校验 `recipes/*.yaml` 并检查 id 与文件名一致
 //! * `keygen --id <key_id>`：生成一对 ed25519 密钥（私钥写入 `.secrets/`，公钥写入 `keys/`）
 //! * `catalog --version <n>`：组装并签名清单集合，私钥从环境变量 `AIDOCK_CATALOG_KEY` 读取
+//! * `verify-catalog [文件]`：用 `keys/` 里的公钥检查签好的清单
+//! * `watch`：巡检每个工具的版本接口和下载地址
 //! * `sidecar [--target <triple>]`：构建内置到桌面应用里的 `aidock` 命令
 //! * `release-manifest`：为发布目录生成 `.sha256`、`LATEST`、`latest.json`
 
 mod release;
+mod watch;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aidock_core::catalog;
+use aidock_core::catalog::{self, Verified};
 use aidock_core::recipe;
-use aidock_types::Recipe;
+use aidock_types::{Recipe, SignedCatalog};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -49,17 +52,28 @@ enum Command {
     },
     /// 组装并签名清单集合
     Catalog {
-        /// 发布序号，必须大于上一次发布
+        /// 发布序号，不能小于上一次发布。正式发布用 `git rev-list --count HEAD`
         #[arg(long)]
         version: u64,
-        /// 签名公钥标识，对应 keys/<id>.pub
+        /// 签名公钥标识，对应 keys/<id>.pub；不填则找出与私钥匹配的那个
         #[arg(long)]
-        key_id: String,
+        key_id: Option<String>,
         /// 有效期（天）
         #[arg(long, default_value_t = 30)]
         ttl_days: i64,
         #[arg(long, default_value = "dist/catalog.json")]
         out: PathBuf,
+    },
+    /// 用 keys/ 里的公钥检查签好的清单
+    VerifyCatalog {
+        #[arg(default_value = "dist/catalog.json")]
+        file: PathBuf,
+    },
+    /// 巡检每个工具的版本接口和下载地址能否访问
+    Watch {
+        /// 同时检查已发布的清单能否验签、是否快要过期
+        #[arg(long)]
+        catalog_url: Option<String>,
     },
     /// 构建内置到桌面应用的 aidock 命令（Tauri externalBin）
     Sidecar {
@@ -98,7 +112,9 @@ fn main() -> Result<()> {
             key_id,
             ttl_days,
             out,
-        } => build_catalog(version, &key_id, ttl_days, &out),
+        } => build_catalog(version, key_id, ttl_days, &out),
+        Command::VerifyCatalog { file } => verify_catalog(&file),
+        Command::Watch { catalog_url } => watch::run(&load_recipes()?, catalog_url.as_deref()),
         Command::Sidecar { target } => release::sidecar(target),
         Command::ReleaseManifest {
             dir,
@@ -215,36 +231,82 @@ fn write_secret(path: &Path, content: &str) -> Result<()> {
     Ok(())
 }
 
-fn build_catalog(version: u64, key_id: &str, ttl_days: i64, out: &Path) -> Result<()> {
+fn build_catalog(version: u64, key_id: Option<String>, ttl_days: i64, out: &Path) -> Result<()> {
     ensure!((1..=90).contains(&ttl_days), "有效期应在 1 到 90 天之间");
     let secret = std::env::var("AIDOCK_CATALOG_KEY")
         .context("请通过环境变量 AIDOCK_CATALOG_KEY 提供签名私钥（base64）")?;
     let key = catalog::signing_key_from_base64(&secret)?;
 
-    // 防止用错密钥：私钥必须与仓库里登记的公钥一致。
-    let registered = fs::read_to_string(format!("keys/{key_id}.pub"))
-        .with_context(|| format!("找不到 keys/{key_id}.pub"))?;
-    ensure!(
-        registered.trim() == catalog::public_key_base64(&key),
-        "私钥与 keys/{key_id}.pub 不匹配"
-    );
+    // 防止用错密钥：私钥必须与仓库里登记的某个公钥一致。
+    let public = catalog::public_key_base64(&key);
+    let key_id = registered_keys()?
+        .into_iter()
+        .find(|(id, k)| *k == public && key_id.as_ref().is_none_or(|want| want == id))
+        .map(|(id, _)| id)
+        .context("私钥与 keys/ 里登记的公钥不匹配")?;
 
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
-    let built = catalog::build(load_recipes()?, version, now, ttl_days * 86_400)?;
-    let signed = catalog::sign(&built, key_id, &key);
-
-    // 签完立即用公钥验一遍，确保产物可用。
-    let trusted = [catalog::TrustedKey::from_base64(key_id, &registered)?];
-    catalog::verify(&signed, &trusted, now, Some(version))?;
+    let recipes = load_recipes()?;
+    // 空清单会让所有用户的工具列表变空，一定是哪里弄错了
+    ensure!(!recipes.is_empty(), "没有找到任何清单");
+    let built = catalog::build(recipes, version, now(), ttl_days * 86_400)?;
+    let signed = catalog::sign(&built, &key_id, &key);
 
     if let Some(dir) = out.parent() {
         fs::create_dir_all(dir)?;
     }
     fs::write(out, serde_json::to_string_pretty(&signed)? + "\n")?;
+    println!("已写入 {}（密钥 {key_id}）", out.display());
+    // 签完立即用公钥验一遍，确保产物可用。
+    verify_catalog(out)
+}
+
+/// `keys/*.pub` 的 `(key_id, 公钥)`。
+fn registered_keys() -> Result<Vec<(String, String)>> {
+    let mut keys = Vec::new();
+    for entry in fs::read_dir("keys").context("找不到 keys 目录，请先运行 cargo xtask keygen")?
+    {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "pub") {
+            let id = path.file_stem().unwrap_or_default().to_string_lossy();
+            keys.push((id.into_owned(), fs::read_to_string(&path)?.trim().into()));
+        }
+    }
+    Ok(keys)
+}
+
+/// 和客户端用同样的方法验签、检查有效期和每一条内容。
+fn verify(signed: &SignedCatalog) -> Result<Verified> {
+    let trusted = registered_keys()?
+        .iter()
+        .map(|(id, key)| catalog::TrustedKey::from_base64(id, key))
+        .collect::<Result<Vec<_>, _>>()?;
+    let v = catalog::verify(signed, &trusted, now(), None)?;
+    // 客户端会跳过看不懂的条目，但自己发布的清单不应该有
+    if let Some(s) = v.skipped.first() {
+        bail!(
+            "{} 没有通过校验：{}",
+            s.id.as_deref().unwrap_or("?"),
+            s.reason
+        );
+    }
+    Ok(v)
+}
+
+fn verify_catalog(file: &Path) -> Result<()> {
+    let text = fs::read_to_string(file).with_context(|| format!("无法读取 {}", file.display()))?;
+    let c = verify(&serde_json::from_str(&text)?)?.catalog;
     println!(
-        "已写入 {}（版本 {version}，{} 个工具）",
-        out.display(),
-        built.recipes.len()
+        "✓ {} 验签通过：版本 {}，{} 个工具，还有 {} 天过期",
+        file.display(),
+        c.version,
+        c.recipes.len(),
+        (c.expires_at - now()) / 86_400
     );
     Ok(())
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }

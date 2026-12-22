@@ -4857,6 +4857,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde_json",
  "sha2",
+ "tokio",
 ]
 
 [[package]]

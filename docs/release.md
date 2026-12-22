@@ -12,7 +12,8 @@
 | `WINDOWS_SIGN_COMMAND` | Variable | 云端 HSM 签名命令，`%1` 表示待签名的文件 | 构建未签名的包 |
 | `WINDOWS_CERT_SUBJECT` | Variable | 证书 Subject 中能唯一识别我方的部分，会写进 `install.ps1` | 脚本拒绝安装 |
 | `DOWNLOAD_BASE_URL` | Variable | 下载根地址，默认 `https://dl.aidock.cn/aidock` | 使用默认值 |
-| `CDN_PROVIDER` | Variable | 设置后上传到国内 CDN（上传步骤尚未实现） | 只发布到 GitHub Release |
+| `AIDOCK_CATALOG_KEY` | Secret | 工具清单的签名私钥，见[发布工具清单](#发布工具清单) | 不发布在线清单 |
+| `CDN_PROVIDER` | Variable | 设置后上传到国内 CDN（上传步骤尚未实现） | 只发布到 GitHub Release；清单只保存为产物 |
 
 生成自动更新密钥（在本机运行，私钥不要提交）：
 
@@ -41,11 +42,67 @@ cd apps/desktop && pnpm tauri signer generate -w ~/.tauri/aidock.key
    - 创建 GitHub Release 草稿。
 4. 检查草稿内容无误后，上传到 CDN 并发布。目录结构见 `crates/xtask/src/release.rs` 开头的注释。
 
+## 发布工具清单
+
+工具清单（`recipes/`）单独发布，不用发新版 AIDock。改动合并到 `main` 后，`recipes.yml` 会校验、签名、再用公钥验证一遍，然后上传到 CDN 的 `aidock/catalog.json`。也可以手动运行：`gh workflow run recipes.yml`。
+
+> CDN 上传还没有实现（和安装包一样，等选定服务商）。在那之前，签好的清单在运行记录的产物里，可以手动上传。
+
+### 第一次启用
+
+1. 在可信的电脑上生成密钥，`<key_id>` 建议带年份，例如 `catalog-2027`：
+
+   ```bash
+   cargo xtask keygen --id <key_id>
+   gh secret set AIDOCK_CATALOG_KEY < .secrets/<key_id>.key
+   ```
+
+2. 把 `.secrets/<key_id>.key` 离线备份，然后从电脑上删除。私钥不能提交，也不能放到服务器上。
+3. 提交 `keys/<key_id>.pub`，然后发布一个新版 AIDock。公钥是编进程序的，**只有这之后的版本才能在线更新清单**。
+
+### 版本号
+
+- 版本号是 `main` 的历史提交数（`git rev-list --count HEAD`）。同一个提交算出来总是一样，新提交一定更大。
+- 客户端会拒绝比它用过的更低的版本，所以**不要改写 `main` 的历史**，也不要从别的分支发布。如果以后换了仓库、历史变短，要在这个数上加一个固定的偏移（`recipes.yml` 和 `release.yml` 两处）。
+- 要撤回一次改动，用 `git revert` 再合并，不能重新上传旧清单。
+
+### 有效期
+
+清单有效期 30 天，`recipes.yml` 每周一自动重新签名，内容和版本号不变，只延长有效期（配置了 `CDN_PROVIDER` 之后才运行）。`watch.yml` 每天检查已发布的清单，剩余不到 14 天时报错。
+
+如果一直没有重新签名，清单过期后，客户端会退回程序内置的清单：仍然能正常使用，但在线清单里的改动会失效，包括**已经下线的工具会重新出现**。重新签名发布后自动恢复。
+
+### 紧急下线某个工具
+
+1. 删除 `recipes/<id>.yaml`，合并到 `main`，等 `recipes.yml` 运行成功。只想停用一个平台时，删掉文件里那个平台的部分即可。
+2. 正在运行的 AIDock 最多 6 小时后收到，重新打开会立即检查。已经装好的不受影响，用户仍然可以打开和卸载。
+3. 完全不联网，或者超过 30 天没有联网的电脑会使用内置清单，仍然能看到它。问题严重时，请同时发布新版 AIDock。
+
+恢复时，用 `git revert` 撤销那次删除。有些测试用到了具体的工具（例如 `codex`、`kimi`），删除后 `ci.yml` 可能失败，这不影响清单发布，之后再修改测试。
+
+### 轮换密钥
+
+客户端可以同时信任多个公钥，但一份清单只有一个签名，所以要分步进行：
+
+1. 生成新密钥，提交新的 `keys/<新 id>.pub`，**保留旧的**，发布新版 AIDock。
+2. 等大部分用户升级后，把 Secret `AIDOCK_CATALOG_KEY` 换成新私钥，手动运行一次 `recipes.yml`。签名时会自动找到匹配的公钥。
+3. 还没升级的旧版本不认识新公钥，会继续用已有的清单，过期后退回内置清单。
+4. 再过一段时间，删掉旧的 `.pub`，随下一个版本发布。
+
+**私钥泄露时**不要等：立即换掉 Secret，删除旧的 `.pub`，加入新的，发布新版并要求用户升级。旧版本仍然信任泄露的密钥，不过攻击者还要能控制 CDN 才能利用它；安装包另有厂商签名校验，但校验用的签名者信息也写在清单里，所以不能只依赖这一层。
+
+## 巡检
+
+`watch.yml` 每天检查每个工具的版本接口和下载地址能否访问（只取元数据，不下载安装包）。有问题时任务失败，运行摘要里会列出是哪个工具、什么原因。它不会自动修改清单，也不检查安装包的签名者是否变化。
+
+GitHub 的机器在境外，偶尔会连不上国内服务器。先重新运行一次，或者在本机运行 `cargo xtask watch` 确认。
+
 ## CDN 要求
 
 - `install.ps1` 必须以 `Content-Type: text/plain; charset=utf-8` 提供，否则 Windows PowerShell 5.1 会把中文显示成乱码。
 - `install.sh` 和 `install.ps1` 放在 `https://get.aidock.cn/` 根目录下。
 - `LATEST` 和 `latest.json` 要**最后**上传，并设置较短的缓存时间（例如 60 秒）。
+- `catalog.json`（工具清单）也要设置较短的缓存时间，否则紧急下线不能及时生效。
 - 带版本号的目录 `v<版本>/` 可以长期缓存。
 - 上传后，到官网的"安装脚本哈希"页面公布 `SHA256SUMS`。
 

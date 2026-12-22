@@ -1,0 +1,36 @@
+name: 巡检工具下载地址
+
+# 每天检查每个工具的版本接口和下载地址能不能访问（只取元数据，不下载安装包），有问题时任务失败，
+# 摘要里列出是哪个工具。不会自动改清单。GitHub 的机器在境外，偶尔连不上国内服务器，重新运行一次即可确认。
+on:
+  schedule:
+    - cron: "23 1 * * *" # 每天北京时间 9:23
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: xtask
+      - run: cargo build -p xtask
+      - name: 巡检
+        # 指定 bash 才会启用 pipefail，否则 tee 会掩盖失败
+        shell: bash
+        env:
+          # 清单上线以后，同时检查它能否验签、是否快要过期
+          CATALOG_URL: ${{ vars.CDN_PROVIDER != '' && format('{0}/catalog.json', vars.DOWNLOAD_BASE_URL || 'https://dl.aidock.cn/aidock') || '' }}
+        run: |
+          args=()
+          if [ -n "$CATALOG_URL" ]; then args+=(--catalog-url "$CATALOG_URL"); fi
+          if ! cargo xtask watch "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"; then
+            echo "::error title=巡检发现异常::有工具的下载地址或版本接口不能用，详见本次运行的摘要"
+            exit 1
+          fi

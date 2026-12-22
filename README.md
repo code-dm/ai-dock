@@ -38,6 +38,7 @@ keys/             清单签名公钥（私钥绝不进仓库）
 ```bash
 cargo test                       # 运行单测（默认不包含桌面应用）
 cargo xtask recipes              # 校验 recipes/*.yaml
+cargo xtask watch                # 检查每个工具的版本接口和下载地址能否访问（不下载安装包）
 cargo xtask schema               # 修改 aidock-types 后重新生成 schemas/recipe.schema.json
 cargo run -p aidock-cli -- doctor
 cargo run -p aidock-cli -- list
@@ -84,15 +85,29 @@ irm https://get.aidock.cn/install.ps1 | iex              # Windows
 - 脚本安装必须提供 `sha256`。
 - npm 安装必须声明依赖 `node`，并提供检测命令。
 
-## 清单签名
+## 清单签名与在线更新
+
+厂商改了下载地址时，不用发新版 AIDock：改好 `recipes/` 合并到 `main`，CI 会签名并发布新清单，客户端自动用上。发布步骤、密钥和紧急下线见 [docs/release.md](docs/release.md#发布工具清单)。
 
 ```bash
 cargo xtask keygen --id <key_id>      # 私钥写入 .secrets/（已被 git 忽略），公钥写入 keys/
-AIDOCK_CATALOG_KEY=<私钥 base64> cargo xtask catalog --version <n> --key-id <key_id>
+AIDOCK_CATALOG_KEY=<私钥 base64> cargo xtask catalog --version "$(git rev-list --count HEAD)"
+cargo xtask verify-catalog dist/catalog.json
 ```
 
 - 正式环境的私钥只能存放在 CI Secret 或离线环境中，**不能放到线上服务端**。
-- 签名后的清单带有版本号和过期时间。客户端会拒绝以下三种清单：签名不对的、已过期的、版本号比本机已用过的更低的。
+- `keys/` 里的公钥会编进程序，可以有多个。一个都没有时，在线更新自动关闭，只用内置清单。
+
+客户端的规则（代码在 `aidock-core/src/online.rs` 和 `catalog.rs`）：
+
+- **更新时机**：桌面应用启动后在后台检查，之后每 6 小时一次，下次刷新工具列表时生效，安装过程中不会更换。命令行的 `list` 和 `install` 发现超过 6 小时没更新时，先花最多 5 秒检查。
+- **拒绝**：签名不对、公钥未知、已过期、版本号比本机用过的更低的清单一律拒绝，继续用现有的。保存在 `~/.aidock/catalog.json` 的清单每次使用前都重新验签。
+- **选用**：在线清单有效，并且版本不低于内置清单时用在线的，否则用内置的。两者的版本号都是所在提交的历史提交数（`git rev-list --count HEAD`），可以直接比较。
+- **过期**：在线清单有效期 30 天，过期后退回内置清单；过期的文件仍然留着，用来拒绝更旧的清单。
+- **兼容**：遇到这个版本看不懂的条目只跳过那一条，内置清单里有就用内置的。新增来源、安装方式或字段时**不要**提高 `CATALOG_SCHEMA`，否则旧客户端会拒绝整份清单。
+- **下架**：从清单里删掉的工具不再显示；通过 AIDock 装过的仍然能看到，只能打开和卸载。
+
+`aidock doctor` 会显示正在使用哪份清单、版本号和更新失败的原因。环境变量 `AIDOCK_CATALOG_URL` 可以换成别的 https 地址（仍然要验签）；设为 `off` 时只用内置清单，**修改 `recipes/` 后在本机调试时请这样设置**，否则可能看到的是在线清单。
 
 ## 第三方参考
 
