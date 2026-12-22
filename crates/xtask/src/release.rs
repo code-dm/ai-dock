@@ -48,14 +48,22 @@ pub fn sidecar(target: Option<String>) -> Result<()> {
     let dest = PathBuf::from(format!("{SIDECAR_DIR}/aidock-{target}{exe}"));
 
     if target == UNIVERSAL_MAC {
-        let arm = build_cli("aarch64-apple-darwin")?;
-        let x64 = build_cli("x86_64-apple-darwin")?;
+        // Tauri 打 universal 包时会先分别构建两种架构，每次都要找对应架构的文件，
+        // 最后打包时再用合并后的 universal 文件，所以三个都要生成。
+        let mut parts = Vec::new();
+        for arch in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+            let built = build_cli(arch)?;
+            let per_arch = PathBuf::from(format!("{SIDECAR_DIR}/aidock-{arch}"));
+            fs::copy(&built, &per_arch)
+                .with_context(|| format!("拷贝 {} 失败", built.display()))?;
+            println!("已生成 {}", per_arch.display());
+            parts.push(built);
+        }
         run(Command::new("lipo")
             .arg("-create")
             .arg("-output")
             .arg(&dest)
-            .arg(arm)
-            .arg(x64))?;
+            .args(&parts))?;
     } else {
         let built = build_cli(&target)?;
         fs::copy(&built, &dest).with_context(|| format!("拷贝 {} 失败", built.display()))?;

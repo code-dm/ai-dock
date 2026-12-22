@@ -130,8 +130,10 @@ jobs:
         run: |
           $extra = @{ plugins = @{ updater = @{ pubkey = $env:UPDATER_PUBKEY } } }
           if ($env:WINDOWS_SIGN_COMMAND) { $extra.bundle = @{ windows = @{ signCommand = $env:WINDOWS_SIGN_COMMAND } } }
-          $json = $extra | ConvertTo-Json -Depth 10 -Compress
-          pnpm tauri build --config src-tauri/tauri.release.conf.json --config $json
+          # 写成文件再传路径：PowerShell 调用 pnpm 时会吃掉命令行参数里 JSON 的双引号
+          $extraFile = Join-Path $env:RUNNER_TEMP 'tauri.extra.json'
+          [IO.File]::WriteAllText($extraFile, ($extra | ConvertTo-Json -Depth 10 -Compress))
+          pnpm tauri build --config src-tauri/tauri.release.conf.json --config $extraFile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: 安装包冒烟测试（静默安装 → 检查 → 卸载）
         shell: pwsh
