@@ -126,6 +126,9 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # 编译要十几分钟；后面的界面测试失败时也保留，修好重跑就快了
+          cache-on-failure: true
       - uses: pnpm/action-setup@v4
         with:
           # 仓库根目录没有 package.json，从桌面应用读取 packageManager 版本

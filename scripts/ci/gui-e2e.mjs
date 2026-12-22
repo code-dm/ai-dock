@@ -10,11 +10,20 @@ const PORT = 9333;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pwsh = (...args) => execFileSync("pwsh", ["-NoProfile", ...args], { encoding: "utf8" });
 
+// 打开 WebView2 的调试端口。环境变量和注册表两种方式都是微软文档里的，有的环境只认其中一种
+const DEBUG_ARGS = `--remote-debugging-port=${PORT}`;
+pwsh(
+  "-Command",
+  `$k = 'HKCU:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'
+   New-Item -Force $k | Out-Null
+   Set-ItemProperty $k -Name 'AIDock.exe' -Value '${DEBUG_ARGS}'`,
+);
+
 const app = spawn(exe, [], {
   stdio: "inherit",
   env: {
     ...process.env,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: DEBUG_ARGS,
   },
 });
 let exitCode = null;
@@ -38,6 +47,17 @@ async function until(what, ms, fn) {
 const target = await until("AIDock 窗口", 60_000, async () => {
   const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
   return list.find((t) => t.type === "page");
+}).catch((e) => {
+  // 分清是窗口没出来，还是调试端口没打开
+  console.log(`AIDock 退出码：${exitCode}`);
+  try {
+    console.log(pwsh("-File", "scripts/ci/gui-diagnose.ps1", `${out}/desktop.png`));
+  } catch (d) {
+    console.log(`收集信息失败：${d.message}`);
+  }
+  console.log(`::error::界面测试失败：${e.message}`);
+  app.kill();
+  process.exit(1);
 });
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((ok, bad) => ((ws.onopen = ok), (ws.onerror = bad)));
