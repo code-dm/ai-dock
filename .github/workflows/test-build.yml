@@ -1,0 +1,89 @@
+name: 测试安装包
+
+# 用当前代码打包，给自己人试用：gh workflow run test-build.yml -f scope=windows
+# 和正式发布的区别：没有正式签名，不带自动更新，不需要域名。不要发给用户。
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 平台（macOS 机器较贵）
+        type: choice
+        options: [all, macos, windows]
+        default: all
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.scope == 'all' && '["macos-latest", "windows-latest"]' || format('["{0}-latest"]', inputs.scope)) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ startsWith(matrix.os, 'macos') && 'universal-apple-darwin' || 'x86_64-pc-windows-msvc' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ startsWith(matrix.os, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - run: cargo xtask sidecar --target "$TARGET"
+        shell: bash
+      - name: 打包
+        shell: bash
+        working-directory: apps/desktop
+        # macOS 用临时签名（-）：完全没有签名的应用，在 Apple 芯片上会被提示“已损坏”
+        run: |
+          echo '{"bundle":{"externalBin":["binaries/aidock-cli"],"macOS":{"signingIdentity":"-"}}}' > "$RUNNER_TEMP/test.json"
+          pnpm tauri build --target "$TARGET" --config "$RUNNER_TEMP/test.json"
+      - name: 检查（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          mkdir out mnt
+          cp target/$TARGET/release/bundle/dmg/*.dmg out/
+          hdiutil attach -nobrowse -mountpoint mnt out/*.dmg
+          codesign --verify --deep --strict mnt/AIDock.app
+          lipo -archs mnt/AIDock.app/Contents/MacOS/AIDock
+          mnt/AIDock.app/Contents/MacOS/aidock-cli list
+          hdiutil detach mnt
+      - name: 检查：静默安装、启动、卸载（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item "target/$env:TARGET/release/bundle/nsis/*-setup.exe" out
+          $setup = (Get-Item out/*-setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw "安装失败：$($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'AIDock'
+          & "$dir\aidock-cli.exe" list
+          if ($LASTEXITCODE) { throw 'aidock-cli 不能运行' }
+          $app = Start-Process "$dir\AIDock.exe" -PassThru
+          Start-Sleep 10
+          if ($app.HasExited) { throw 'AIDock 启动后退出了' }
+          Stop-Process $app
+          Start-Sleep 2
+          $p = Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw "卸载失败：$($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AIDock-测试版-${{ runner.os }}
+          path: out
+          if-no-files-found: error
+          retention-days: 14
