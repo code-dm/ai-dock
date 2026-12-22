@@ -1,12 +1,19 @@
 name: CI
 
+# 私有仓库的 CI 按分钟计费，macOS 机器的倍率远高于 Linux 和 Windows，所以：
+# - 推送和 PR：只跑 Linux 和 Windows；只改文档时不跑
+# - 手动触发：全平台。改了 macOS 相关代码后、发版前都要跑一次：gh workflow run ci.yml
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # 手动触发的全平台测试单独分组，不会被之后的推送取消
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -48,8 +55,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -96,8 +104,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
       # GitHub 的机器在境外，访问国内镜像慢且不稳定；国内镜像这条路径在开发机上验证
       AIDOCK_NODE_MIRROR: https://nodejs.org/dist
@@ -174,6 +183,7 @@ jobs:
   e2e-msix:
     needs: core
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

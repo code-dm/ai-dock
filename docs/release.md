@@ -32,7 +32,7 @@ cd apps/desktop && pnpm tauri signer generate -w ~/.tauri/aidock.key
    - `Cargo.toml`（`workspace.package.version`）
    - `apps/desktop/package.json`
    - `apps/desktop/src-tauri/tauri.conf.json`
-2. 合并到 `main`，然后执行 `git tag v<版本> && git push origin v<版本>`。
+2. 合并到 `main`，手动跑一次全平台测试并确认通过：`gh workflow run ci.yml`（平时推送不跑 macOS，见 `ci.yml` 开头的说明）。然后执行 `git tag v<版本> && git push origin v<版本>`。
 3. CI 依次完成以下工作：
    - 构建 macOS universal 包，签名并公证；
    - 构建 Windows 包，签名，并做静默安装和卸载的冒烟测试；
