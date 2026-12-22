@@ -34,3 +34,9 @@ jobs:
             echo "::error title=巡检发现异常::有工具的下载地址或版本接口不能用，详见本次运行的摘要"
             exit 1
           fi
+      - name: 已发布的清单必须能检查到
+        # 放在最后：配置有误时，上面的工具巡检照常进行
+        if: always() && vars.CDN_PROVIDER != '' && vars.SITE_DOMAIN == ''
+        run: |
+          echo "::error title=没有检查已发布的清单::配置了 CDN_PROVIDER 但缺少 Variable SITE_DOMAIN，清单过期或验签失败时不会有人知道"
+          exit 1
