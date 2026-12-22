@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use aidock_core::engine::{Engine, Event, ToolStatus};
+use aidock_core::engine::{Engine, ErrorKind, Event, ToolStatus};
 use aidock_core::online::{Store, ToolList};
 use aidock_core::types::Recipe;
 use aidock_core::{doctor as diagnose, recipe};
@@ -33,6 +33,8 @@ enum Command {
     Install { id: String },
     /// 打开已安装的工具
     Open { id: String },
+    /// 退出正在运行的桌面应用（没保存的内容请先保存）
+    Quit { id: String },
     /// 卸载一个通过 AIDock 安装的工具
     Uninstall { id: String },
     /// 校验清单文件
@@ -50,6 +52,7 @@ async fn main() -> ExitCode {
         Command::List => list().await,
         Command::Install { id } => install(&id).await,
         Command::Open { id } => open(&id).await,
+        Command::Quit { id } => quit(&id).await,
         Command::Uninstall { id } => uninstall(&id).await,
         Command::Check { files } => check(&files),
     }
@@ -272,6 +275,23 @@ async fn open(id: &str) -> ExitCode {
     }
 }
 
+async fn quit(id: &str) -> ExitCode {
+    let (engine, r) = match find(id, false).await {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    match engine.quit(&r).await {
+        Ok(()) => {
+            println!("✓ {} 没有在运行了", r.name);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("✗ {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 async fn uninstall(id: &str) -> ExitCode {
     let (engine, r) = match find(id, false).await {
         Ok(v) => v,
@@ -287,6 +307,9 @@ async fn uninstall(id: &str) -> ExitCode {
         }
         Err(e) => {
             eprintln!("✗ 卸载 {} 失败：{e}", r.name);
+            if e.kind() == ErrorKind::Running {
+                eprintln!("  也可以运行 aidock quit {id}，由 AIDock 退出它");
+            }
             ExitCode::FAILURE
         }
     }

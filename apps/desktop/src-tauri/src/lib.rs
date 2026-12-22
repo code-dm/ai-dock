@@ -166,6 +166,7 @@ pub fn run() {
             tools::uninstall,
             tools::cancel,
             tools::open_tool,
+            tools::quit_tool,
             tools::open_homepage,
             tools::diagnose,
             tools::fix,

@@ -64,6 +64,29 @@ test("下载中可以取消，取消后不显示错误", async () => {
   expect(within(doubao).queryByRole("alert")).toBeNull();
 });
 
+test("用户自己安装的工具可以打开，但不提供更新和卸载", async () => {
+  const trae = await card("TRAE CN");
+  within(trae).getByText(/不是通过 AIDock 安装的/);
+  within(trae).getByRole("button", { name: "打开" });
+  click(trae, "TRAE CN的更多操作");
+  expect(within(trae).queryByRole("menuitem", { name: "卸载" })).toBeNull();
+  expect(within(await card("Kimi")).queryByText(/不是通过 AIDock 安装的/)).toBeNull();
+});
+
+test("应用在后台运行时卸载：说明原因，点一下就退出并卸载", async () => {
+  mock.running.add("kimi");
+  const kimi = await card("Kimi");
+  click(kimi, "Kimi的更多操作");
+  fireEvent.click(within(kimi).getByRole("menuitem", { name: "卸载" }));
+  click(screen.getByRole("dialog", { name: "卸载 Kimi？" }), "卸载");
+  await within(kimi).findByText(/只关闭窗口，它可能还在后台运行/);
+  expect(count("quit_tool")).toBe(0);
+  click(kimi, "退出并卸载");
+  await within(kimi).findByText("已卸载");
+  expect(count("quit_tool")).toBe(1);
+  expect(count("uninstall")).toBe(2);
+});
+
 test("安装失败时显示原因和细节，可以重试", async () => {
   mock.failWith = { kind: "network", message: "下载失败，已尝试所有地址", detail: "连接超时" };
   await confirmInstall("豆包");

@@ -254,6 +254,36 @@ jobs:
               echo "::error::卸载 $id 后命令仍然存在"; exit 1
             fi
           done
+      # 用户自己用 npm 装的命令也要能找到、能打开，并且不能被 AIDock 卸载
+      - name: 识别用户自己装的命令（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          # 模拟 nvm：命令放在只有终端配置里才写了的目录，AIDock 从程序坞启动，PATH 里只有系统目录
+          npm install -g --prefix "$HOME/my tools" @anthropic-ai/claude-code
+          echo "export PATH=\"\$HOME/my tools/bin:$(dirname "$(command -v node)"):\$PATH\"" >> ~/.zshrc
+          desktop() { env -i HOME="$HOME" USER="$USER" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin AIDOCK_CATALOG_URL=off target/debug/aidock "$@"; }
+          time desktop list | tee list.txt
+          grep '^claude-code .*已安装 [0-9]' list.txt
+          grep '^codex .*未安装' list.txt
+          if desktop uninstall claude-code; then echo "::error::卸载了不是 AIDock 装的工具"; exit 1; fi
+          desktop open claude-code
+          sleep 12
+          ps -axo pid,tty,command | grep -i '[c]laude' | tee ps.txt
+          grep -q ttys ps.txt || { echo "::error::终端里没有运行 Claude Code"; exit 1; }
+          pkill -x Terminal || true
+      - name: 识别用户自己装的命令（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm install -g --prefix "$env:APPDATA\npm" '@anthropic-ai/claude-code'
+          $env:Path = ($env:Path.Split(';') | Where-Object { $_ -ne "$env:APPDATA\npm" }) -join ';'
+          $list = target/debug/aidock.exe list
+          $list
+          if (-not ($list -match '^claude-code .*已安装 \d')) { throw '没有识别出用户自己装的 Claude Code' }
+          target/debug/aidock.exe uninstall claude-code
+          if ($LASTEXITCODE -eq 0) { throw '卸载了不是 AIDock 装的工具' }
+          npm uninstall -g --prefix "$env:APPDATA\npm" '@anthropic-ai/claude-code'
+          exit 0
       - name: 恢复被禁用的应用安装服务（Windows）
         if: runner.os == 'Windows'
         shell: pwsh

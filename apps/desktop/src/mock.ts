@@ -43,6 +43,8 @@ export interface Mock {
   failWith: ErrorInfo | null;
   planError: ErrorInfo | null;
   freeSpace: number;
+  /** 正在运行的工具，退出后才能卸载 */
+  running: Set<string>;
   contact: Contact | null;
   privacy: Privacy;
   update: UpdateInfo | null;
@@ -69,6 +71,7 @@ export function setup(tick = 120): Mock {
     failWith: null,
     planError: null,
     freeSpace: 86_000 * MB,
+    running: new Set(),
     contact: CONTACT,
     privacy: { available: true, stats: false },
     update: null,
@@ -142,7 +145,16 @@ export function setup(tick = 120): Mock {
           return { version: "2.41.16", size: 918 * MB, need: 3213 * MB, free: mock.freeSpace };
         case "install":
           return install(args.id, (e) => args.onEvent.onmessage(e));
+        case "quit_tool":
+          await wait();
+          mock.running.delete(args.id);
+          return null;
+        case "open_tool":
+          mock.running.add(args.id);
+          return null;
         case "uninstall": {
+          if (mock.running.has(args.id))
+            throw { kind: "running", message: `${find(args.id).name} 正在运行，请先退出它再重试`, detail: null };
           args.onEvent.onmessage({ kind: "step", step: "remove-package" });
           await wait(tick * 5);
           const t = find(args.id);

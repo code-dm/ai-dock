@@ -25,6 +25,8 @@ pub enum MacAppError {
     NotDetected(String),
     #[error("{0} 正在运行，请先退出它再重试")]
     Running(String),
+    #[error("{0} 没有退出，可能正在等你确认，例如要不要保存文件。请切换到它处理好再重试")]
+    WontQuit(String),
     #[error("{0} 是另一个开发者的应用，为避免覆盖，已停止安装")]
     Conflict(String),
     #[error(
@@ -333,17 +335,89 @@ pub async fn uninstall_pkg_app(bundle_id: &str) -> Result<(), MacAppError> {
 
 /// 应用是否正在运行。
 pub async fn ensure_not_running(app: &Path) -> Result<(), MacAppError> {
-    let args = ["-axo", "comm="].map(OsStr::new);
-    let list = run("/bin/ps", &args, Duration::from_secs(20)).await?;
-    if is_running(&list, app) {
-        return Err(MacAppError::Running(app_label(app)));
+    if processes(app).await?.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    Err(MacAppError::Running(app_label(app)))
 }
 
-fn is_running(ps: &str, app: &Path) -> bool {
+/// 应用自己的全部进程，包括它在后台运行的辅助程序。
+async fn processes(app: &Path) -> Result<Vec<String>, MacAppError> {
+    let args = ["-axo", "pid=,comm="].map(OsStr::new);
+    let list = run("/bin/ps", &args, Duration::from_secs(20)).await?;
+    Ok(pids_of(&list, app))
+}
+
+fn pids_of(ps: &str, app: &Path) -> Vec<String> {
     let prefix = format!("{}/Contents/", app.display());
-    ps.lines().any(|l| l.trim_start().starts_with(&prefix))
+    ps.lines()
+        .filter_map(|l| l.trim_start().split_once(' '))
+        .filter(|(_, comm)| comm.trim_start().starts_with(&prefix))
+        .map(|(pid, _)| pid.to_string())
+        .collect()
+}
+
+/// 请应用退出，效果和按 Command + Q 一样：应用可以先保存数据，或者询问用户。
+/// 用 NSRunningApplication 而不是 `tell application … to quit`，后者会弹出“自动化”授权窗口。
+/// 第二个参数是 `quit` 时请求退出；返回还在运行的个数，以及没能发出请求的进程号。
+const APPS_JS: &str = "function run(argv) { ObjC.import('AppKit'); \
+    var list = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]); \
+    var failed = []; \
+    for (var i = 0; argv[1] === 'quit' && i < list.count; i++) { \
+        var app = list.objectAtIndex(i); \
+        if (!app.terminate) failed.push(app.processIdentifier); \
+    } \
+    return [list.count].concat(failed).join(' '); }";
+
+async fn apps(bundle_id: &str, mode: &str) -> Result<(usize, Vec<String>), MacAppError> {
+    let args = ["-l", "JavaScript", "-e", APPS_JS, bundle_id, mode].map(OsStr::new);
+    let out = run("/usr/bin/osascript", &args, Duration::from_secs(20)).await?;
+    let mut parts = out.split_whitespace().map(str::to_string);
+    let count = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    Ok((count, parts.collect()))
+}
+
+async fn kill(signal: &str, pids: &[String]) {
+    let args = std::iter::once(signal).chain(pids.iter().map(String::as_str));
+    let args: Vec<&OsStr> = args.map(OsStr::new).collect();
+    // 进程可能刚好自己退出了；有没有成功由调用方再检查
+    let _ = run("/bin/kill", &args, Duration::from_secs(10)).await;
+}
+
+/// 等应用的进程全部退出，返回是否等到。
+async fn wait_gone(app: &Path, seconds: u32) -> Result<bool, MacAppError> {
+    for _ in 0..seconds * 2 {
+        if processes(app).await?.is_empty() {
+            return Ok(true);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Ok(false)
+}
+
+/// 退出正在运行的应用。应用自己不肯退出时返回错误，不强行结束，免得丢失用户没保存的内容。
+pub async fn quit(app: &Path, bundle_id: &str) -> Result<(), MacAppError> {
+    if processes(app).await?.is_empty() {
+        return Ok(());
+    }
+    let (_, failed) = apps(bundle_id, "quit").await?;
+    if !failed.is_empty() {
+        kill("-TERM", &failed).await;
+    }
+    if wait_gone(app, 10).await? {
+        return Ok(());
+    }
+    if apps(bundle_id, "count").await?.0 > 0 {
+        return Err(MacAppError::WontQuit(app_label(app)));
+    }
+    // 主程序已经退出，剩下的是留在后台的辅助程序，用户看不到也关不掉
+    for (signal, seconds) in [("-TERM", 5), ("-KILL", 5)] {
+        kill(signal, &processes(app).await?).await;
+        if wait_gone(app, seconds).await? {
+            return Ok(());
+        }
+    }
+    Err(MacAppError::Running(app_label(app)))
 }
 
 fn app_label(app: &Path) -> String {
@@ -528,9 +602,13 @@ mod tests {
 
     #[test]
     fn matches_running_processes_by_bundle_path() {
-        let ps = "/sbin/launchd\n/Applications/ChatGPT.app/Contents/MacOS/ChatGPT\n";
-        assert!(is_running(ps, Path::new("/Applications/ChatGPT.app")));
-        assert!(!is_running(ps, Path::new("/Applications/Chat.app")));
+        let ps = "    1 /sbin/launchd\n  502 /Applications/My App.app/Contents/MacOS/My App\n\
+                  50312 /Applications/My App.app/Contents/Frameworks/My App Helper.app/Contents/MacOS/My App Helper\n";
+        assert_eq!(
+            pids_of(ps, Path::new("/Applications/My App.app")),
+            ["502", "50312"]
+        );
+        assert!(pids_of(ps, Path::new("/Applications/My.app")).is_empty());
     }
 
     #[tokio::test]

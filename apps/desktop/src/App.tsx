@@ -27,6 +27,9 @@ const PAGES = [
   { id: "settings", title: "设置" },
 ] as const satisfies readonly { id: IconName; title: string }[];
 
+/** macOS 上隐藏了系统标题栏，窗口按钮直接浮在侧栏上方，界面要自己留出位置和拖动区域 */
+const OVERLAY_TITLE = navigator.userAgent.includes("Macintosh");
+
 type PageId = (typeof PAGES)[number]["id"];
 
 export default function App() {
@@ -73,9 +76,10 @@ export default function App() {
   }, [queue, reload]);
 
   return (
-    <div className="app">
-      <nav className="side" aria-label="主导航">
-        <div className="brand">
+    <div className={OVERLAY_TITLE ? "app overlay-title" : "app"}>
+      {OVERLAY_TITLE && <div className="titlebar" data-tauri-drag-region />}
+      <nav className="side" aria-label="主导航" data-tauri-drag-region>
+        <div className="brand" data-tauri-drag-region>
           <svg className="mark" viewBox="0 0 512 512" aria-hidden="true">
             <path d="M256 116 380 396h-54l-26-62h-88l-26 62h-54zM256 214l-29 76h58z" />
           </svg>

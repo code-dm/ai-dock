@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import {
   cancel as cancelJob,
   install,
+  quitTool,
   toError,
   uninstall,
   type EngineEvent,
@@ -13,7 +14,8 @@ import {
 export type Action = "install" | "update" | "uninstall";
 
 export interface Progress {
-  step: Step;
+  /** quit：更新或卸载前先退出正在运行的应用 */
+  step: Step | "quit";
   download: { what: string; downloaded: number; total: number | null } | null;
   /** 字节每秒；刚开始下载时还算不出来 */
   speed: number | null;
@@ -21,7 +23,7 @@ export interface Progress {
 }
 
 export type TaskState =
-  | { phase: "queued"; action: Action }
+  | { phase: "queued"; action: Action; quitFirst: boolean }
   | { phase: "running"; action: Action; progress: Progress; cancelling: boolean }
   | { phase: "done"; action: Action; result: Installed | null; warnings: string[] }
   | { phase: "failed"; action: Action; error: ErrorInfo };
@@ -58,10 +60,11 @@ export class TaskQueue {
   /** 是否有任务在进行或排队 */
   busy = () => this.pumping;
 
-  add(id: string, action: Action) {
+  /** `quitFirst`：先退出这个应用再执行 */
+  add(id: string, action: Action, quitFirst = false) {
     const phase = this.tasks[id]?.phase;
     if (phase === "queued" || phase === "running") return;
-    this.set(id, { phase: "queued", action });
+    this.set(id, { phase: "queued", action, quitFirst });
     this.order.push(id);
     void this.pump();
   }
@@ -101,7 +104,8 @@ export class TaskQueue {
     this.pumping = true;
     try {
       for (let id = this.order.shift(); id !== undefined; id = this.order.shift()) {
-        await this.run(id, this.tasks[id].action);
+        const t = this.tasks[id];
+        await this.run(id, t.action, t.phase === "queued" && t.quitFirst);
       }
     } finally {
       this.pumping = false;
@@ -109,10 +113,11 @@ export class TaskQueue {
     }
   }
 
-  private async run(id: string, action: Action) {
+  private async run(id: string, action: Action, quitFirst: boolean) {
     const warnings: string[] = [];
     let samples: { at: number; bytes: number }[] = [];
-    this.set(id, { phase: "running", action, progress: START, cancelling: false });
+    const progress = quitFirst ? { ...START, step: "quit" as const } : START;
+    this.set(id, { phase: "running", action, progress, cancelling: false });
 
     const on = (e: EngineEvent) => {
       const t = this.tasks[id];
@@ -151,6 +156,7 @@ export class TaskQueue {
     };
 
     try {
+      if (quitFirst) await quitTool(id);
       const result = action === "uninstall" ? await uninstall(id, on) : await install(id, on);
       await this.settled();
       this.set(id, { phase: "done", action, result: result ?? null, warnings });

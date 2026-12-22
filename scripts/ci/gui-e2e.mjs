@@ -129,7 +129,7 @@ try {
   await until("Kimi 启动", 40_000, () => appCount() > 0);
   step("Kimi 已打开");
 
-  // 应用运行时卸载：提示先退出，退出后点“重试”能成功
+  // 应用运行时卸载：说明原因，点“退出并卸载”能成功
   const uninstall = async () => {
     await click(KIMI, "Kimi的更多操作");
     await click(KIMI, "卸载");
@@ -138,10 +138,9 @@ try {
   await uninstall();
   await has(KIMI, "正在运行", 60_000);
   await shot("5-running");
-  pwsh("-File", "scripts/ci/stop-apps.ps1");
-  await click(KIMI, "重试");
+  await click(KIMI, "退出并卸载");
   await has(KIMI, "已卸载", 180_000);
-  step("运行时卸载有提示，退出后卸载成功");
+  step("运行时卸载有提示，点“退出并卸载”成功");
 
   await click(".side", "诊断");
   await until("诊断完成", 60_000, async () => (await text("main")).includes("复制诊断报告"));

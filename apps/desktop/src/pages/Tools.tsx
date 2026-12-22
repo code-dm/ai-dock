@@ -7,7 +7,6 @@ import {
   type Category,
   type ErrorInfo,
   type Plan,
-  type Step,
   type Tool,
 } from "../api";
 import { formatEta, formatSize } from "../format";
@@ -20,7 +19,8 @@ const GROUPS: { category: Category; title: string }[] = [
   { category: "coding", title: "编程工具" },
 ];
 
-const STEPS: Record<Step, string> = {
+const STEPS: Record<Progress["step"], string> = {
+  quit: "正在退出应用…",
   "check-dependencies": "正在准备…",
   "prepare-git": "正在准备 Git",
   "prepare-node": "正在准备运行环境",
@@ -84,7 +84,7 @@ export function ToolsPage(props: {
                   task={tasks[tool.id]}
                   isMac={isMac}
                   onAsk={(action) => setPending({ tool, action })}
-                  onRun={(action) => queue.add(tool.id, action)}
+                  onRun={(action, quitFirst) => queue.add(tool.id, action, quitFirst)}
                   onCancel={() => void queue.cancel(tool.id)}
                   onDismiss={() => queue.dismiss(tool.id)}
                 />
@@ -135,7 +135,7 @@ function ToolCard(props: {
   task: TaskState | undefined;
   isMac: boolean;
   onAsk: (a: "install" | "uninstall") => void;
-  onRun: (a: Action) => void;
+  onRun: (a: Action, quitFirst?: boolean) => void;
   onCancel: () => void;
   onDismiss: () => void;
 }) {
@@ -192,6 +192,9 @@ function ToolCard(props: {
       </div>
       <p className="desc">{tool.description}</p>
       {tool.notes && !active && <p className="note">{tool.notes}</p>}
+      {installed && !tool.managed && !active && (
+        <p className="note">不是通过 AIDock 安装的，更新和卸载请用原来的方式</p>
+      )}
       {error && <ErrorText error={error} />}
       {task && <TaskView {...props} task={task} />}
     </article>
@@ -202,7 +205,7 @@ function TaskView(props: {
   tool: Tool;
   task: TaskState;
   isMac: boolean;
-  onRun: (a: Action) => void;
+  onRun: (a: Action, quitFirst?: boolean) => void;
   onCancel: () => void;
   onDismiss: () => void;
 }) {
@@ -227,9 +230,15 @@ function TaskView(props: {
             <button className="ghost" onClick={props.onDismiss}>
               知道了
             </button>
-            <button className="secondary" onClick={() => props.onRun(task.action)}>
-              重试
-            </button>
+            {task.error.kind === "running" ? (
+              <button onClick={() => props.onRun(task.action, true)}>
+                退出并{task.action === "uninstall" ? "卸载" : "继续"}
+              </button>
+            ) : (
+              <button className="secondary" onClick={() => props.onRun(task.action)}>
+                重试
+              </button>
+            )}
           </div>
         </div>
       );
@@ -409,7 +418,7 @@ function UninstallDialog(props: { tool: Tool; onClose: () => void; onConfirm: ()
       <p>
         {tool.command
           ? "只会删除这个工具，它的设置和登录信息会保留。"
-          : "请先退出它。聊天记录等数据由应用自己管理，AIDock 不会额外删除。"}
+          : "聊天记录等数据由应用自己管理，AIDock 不会额外删除。如果它正在运行，会先问你要不要退出。"}
       </p>
     </Dialog>
   );

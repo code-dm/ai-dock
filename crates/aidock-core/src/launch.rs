@@ -24,13 +24,17 @@ pub enum LaunchError {
 
 /// 按清单里的检测方式找到应用并打开。命令行工具会在新的终端窗口中运行。
 pub async fn open(d: &Detect, home: &Path) -> Result<(), LaunchError> {
-    if let Some(name) = d.command.as_deref().and_then(|c| c.split(' ').next()) {
+    if let Some(cmd) = d.command.as_deref() {
+        let name = cmd.split(' ').next().unwrap_or_default();
         // 命令名会拼进命令行，只接受普通字符
         let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
         if name.is_empty() || !name.chars().all(plain) {
             return Err(LaunchError::Failed("命令名不合法".into()));
         }
-        return open_terminal(&home.join("bin"), name);
+        let found = crate::command::find(cmd, home)
+            .await
+            .ok_or(LaunchError::NotFound)?;
+        return open_terminal(home, name, &found.path);
     }
     open_app(d).await
 }
@@ -61,25 +65,37 @@ fn spawn(cmd: &mut Command) -> Result<(), LaunchError> {
 }
 
 #[cfg(not(windows))]
-fn open_terminal(bin: &Path, name: &str) -> Result<(), LaunchError> {
-    let file = bin.join(name);
-    if !file.is_file() {
-        return Err(LaunchError::NotFound);
-    }
+fn open_terminal(home: &Path, name: &str, file: &Path) -> Result<(), LaunchError> {
+    use std::os::unix::fs::PermissionsExt;
+    // 通过一个小脚本启动：用户自己装的命令多半是指向 .js 等文件的链接，终端不一定肯直接运行
+    let dir = home.join("run");
+    std::fs::create_dir_all(&dir)?;
+    let script = dir.join(format!("{name}.command"));
+    std::fs::write(&script, run_script(file))?;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
     spawn(
         Command::new("/usr/bin/open")
             .args(["-a", "Terminal"])
-            .arg(file),
+            .arg(script),
+    )
+}
+
+#[cfg(not(windows))]
+fn run_script(file: &Path) -> String {
+    let quote = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"));
+    let dir = quote(file.parent().unwrap_or(Path::new("/")));
+    // npm 装的命令要靠 PATH 找到同一个目录里的 node
+    format!(
+        "#!/bin/sh\nclear\nPATH={dir}:\"$PATH\"\nexport PATH\nexec {}\n",
+        quote(file)
     )
 }
 
 #[cfg(windows)]
-fn open_terminal(bin: &Path, name: &str) -> Result<(), LaunchError> {
+fn open_terminal(_home: &Path, name: &str, file: &Path) -> Result<(), LaunchError> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    if !bin.join(crate::npm::wrapper_file(name)).is_file() {
-        return Err(LaunchError::NotFound);
-    }
+    let bin = file.parent().ok_or(LaunchError::NotFound)?;
     let old = std::env::var_os("PATH").unwrap_or_default();
     let path =
         std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&old)))
@@ -189,6 +205,30 @@ mod tests {
         ] {
             assert!(open_url(bad).is_err(), "{bad}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_script_survives_odd_paths() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("it's $HOME dir");
+        std::fs::create_dir(&dir).unwrap();
+        // 主程序和 npm 装的一样，靠 PATH 找到同一个目录里的程序
+        for (name, body) in [
+            ("tool", "helper-of-launch"),
+            ("helper-of-launch", "echo fine"),
+        ] {
+            let f = dir.join(name);
+            std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let out = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(run_script(&dir.join("tool")).replace("clear\n", ""))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "fine\n");
     }
 
     #[tokio::test]

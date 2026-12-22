@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use serde_json::Value;
+
 use crate::powershell::{self, PsError};
 
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -29,6 +31,8 @@ pub enum WinAppError {
     ExitCode(i32),
     #[error("{0} 正在运行，请先退出它（包括任务栏右下角的图标）再重试")]
     Running(String),
+    #[error("{0} 没有退出，可能正在等你确认，例如要不要保存文件。请切换到它处理好再重试")]
+    WontQuit(String),
     #[error("安装程序超过 30 分钟没有完成，请检查屏幕上是否有等待确认的窗口")]
     Timeout,
     #[error("安装程序已运行，但系统里没有找到 {0}。请重试或联系客服")]
@@ -165,25 +169,58 @@ pub async fn wait_installed(name: &str) -> Result<Entry, WinAppError> {
     found.ok_or_else(|| WinAppError::NotDetected(name.into()))
 }
 
-/// 应用正在运行时返回错误：覆盖或卸载运行中的应用会卡住，或只完成一半。
-pub async fn ensure_not_running(entry: &Entry) -> Result<(), WinAppError> {
+/// 找出安装目录里正在运行的程序。
+const FIND: &str = "$d = $env:AIDOCK_DIR + '\\'; \
+    function Find-App { Get-Process | Where-Object { $_.Path -and \
+    $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } }; ";
+
+/// 先像点右上角的叉那样关闭窗口。窗口还开着，多半是在询问用户（例如要不要保存），不强行结束；
+/// 窗口没了但程序还在，是收进了任务栏右下角，或者是后台程序，直接结束。
+const QUIT: &str = "@(Find-App) | Where-Object { $_.MainWindowHandle -ne 0 } | \
+    ForEach-Object { [void]$_.CloseMainWindow() }; \
+    $open = $true; \
+    for ($i = 0; $open -and $i -lt 10; $i++) { Start-Sleep 1; \
+        $open = [bool]@(Find-App | Where-Object { $_.MainWindowHandle -ne 0 }).Count }; \
+    if (-not $open) { Start-Sleep 2; \
+        for ($i = 0; @(Find-App).Count -and $i -lt 10; $i++) { \
+            Find-App | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1 } }; \
+    @{ open = $open; count = @(Find-App).Count }";
+
+async fn on_processes(entry: &Entry, script: &str) -> Result<Value, WinAppError> {
     let Some(dir) = entry.dir().filter(|d| d.parent().is_some()) else {
-        return Ok(());
+        return Ok(Value::Null);
     };
     let dir = dir.to_string_lossy();
-    let v = powershell::run(
-        "$d = $env:AIDOCK_DIR + '\\'; \
-         $p = @(Get-Process | Where-Object { $_.Path -and \
-         $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) }); \
-         @{ count = $p.Count }",
-        &[("AIDOCK_DIR", dir.trim_end_matches('\\'))],
-        Duration::from_secs(60),
-    )
-    .await?;
+    let vars = [("AIDOCK_DIR", dir.trim_end_matches('\\'))];
+    let script = format!("{FIND}{script}");
+    Ok(powershell::run(&script, &vars, Duration::from_secs(90)).await?)
+}
+
+/// 应用正在运行时返回错误：覆盖或卸载运行中的应用会卡住，或只完成一半。
+pub async fn ensure_not_running(entry: &Entry) -> Result<(), WinAppError> {
+    let v = on_processes(entry, "@{ count = @(Find-App).Count }").await?;
     if v["count"].as_u64().unwrap_or(0) > 0 {
         return Err(WinAppError::Running(entry.display_name.clone()));
     }
     Ok(())
+}
+
+/// 退出正在运行的应用。
+pub async fn quit(name: &str) -> Result<(), WinAppError> {
+    let Some(entry) = find(name) else {
+        return Ok(());
+    };
+    if ensure_not_running(&entry).await.is_ok() {
+        return Ok(());
+    }
+    let v = on_processes(&entry, QUIT).await?;
+    if v["open"].as_bool() == Some(true) {
+        return Err(WinAppError::WontQuit(entry.display_name));
+    }
+    match v["count"].as_u64() {
+        Some(1..) => Err(WinAppError::Running(entry.display_name)),
+        _ => Ok(()),
+    }
 }
 
 /// 运行应用自带的卸载程序。应用已经不在时视为成功。

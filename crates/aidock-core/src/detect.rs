@@ -1,12 +1,10 @@
 //! 判断工具是否已安装。
 //!
-//! 已实现：`command`（运行 `~/.aidock/bin` 中的命令取版本号）、`path`（文件或目录存在）、
+//! 已实现：`command`（运行命令取版本号，包括用户自己装的，见 [`crate::command`]）、`path`（文件或目录存在）、
 //! `bundle_id`（macOS 应用）、`appx_name`（Windows 应用包）、
 //! `registry_display_name`（Windows exe / msi 安装的应用）。
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::Duration;
 
 use aidock_types::Detect;
 
@@ -22,9 +20,11 @@ pub enum Status {
 
 pub async fn detect(d: &Detect, home: &Path) -> Status {
     if let Some(cmd) = &d.command
-        && let Some(version) = detect_command(cmd, &home.join("bin")).await
+        && let Some(found) = crate::command::find(cmd, home).await
     {
-        return Status::Installed { version };
+        return Status::Installed {
+            version: found.version,
+        };
     }
     if let Some(p) = &d.path
         && expand_path(p).is_some_and(|p| p.exists())
@@ -58,32 +58,6 @@ pub async fn detect(d: &Detect, home: &Path) -> Status {
         return Status::Unknown;
     }
     Status::NotInstalled
-}
-
-/// 运行 `~/.aidock/bin/<命令> <参数>`；成功时返回输出中的版本号。
-async fn detect_command(cmd: &str, bin_dir: &Path) -> Option<Option<String>> {
-    let mut parts = cmd.split_whitespace();
-    let name = parts.next()?;
-    let file = bin_dir.join(crate::npm::wrapper_file(name));
-    if !file.is_file() {
-        return None;
-    }
-    let mut c = tokio::process::Command::new(&file);
-    c.args(parts)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let out = tokio::time::timeout(Duration::from_secs(20), c.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(find_version(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// 从 `--version` 的输出里找出第一个形如 `1.2` 或 `1.2.3` 的版本号。
