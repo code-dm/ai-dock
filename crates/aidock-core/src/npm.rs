@@ -132,8 +132,11 @@ pub fn parse_package_json(text: &str) -> Result<Installed, NpmError> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
             && !name.starts_with('.');
+        // 不用 Path::is_absolute：它在 Windows 上不认为 `/abs.js` 是绝对路径。
+        // 显式拒绝以 / 或 \ 开头、含盘符（:）和 `..` 的路径，两个平台规则一致
         let ok_path = !path.is_empty()
-            && !Path::new(path).is_absolute()
+            && !path.starts_with(['/', '\\'])
+            && !path.contains(':')
             && !path.split(['/', '\\']).any(|s| s == "..")
             && path.is_ascii()
             && !path.contains(['"', '%', '\r', '\n']);
@@ -432,6 +435,8 @@ mod tests {
         for bin in [
             r#"{"x":"../../evil.js"}"#,
             r#"{"x":"/abs.js"}"#,
+            r#"{"x":"\\\\server\\share.js"}"#,
+            r#"{"x":"C:\\evil.js"}"#,
             r#"{"../x":"a.js"}"#,
             r#"{"x":"a\".js"}"#,
             r#"{"x":"%PATH%.js"}"#,
