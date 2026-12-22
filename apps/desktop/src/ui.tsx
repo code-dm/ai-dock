@@ -1,6 +1,24 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ErrorInfo } from "./api";
 
+// 各工具的官方图标，和安装清单放在一起
+const LOGOS = import.meta.glob<string>("../../../recipes/icons/*.png", {
+  eager: true,
+  query: "?url",
+  import: "default",
+});
+
+/** 工具图标。在线清单里新加的工具可能还没有内置图标，用名称的第一个字代替。 */
+export function Logo({ tool }: { tool: { id: string; name: string } }) {
+  const src = LOGOS[`../../../recipes/icons/${tool.id}.png`];
+  if (src) return <img className="tile" src={src} alt="" width={42} height={42} />;
+  return (
+    <span className="tile" aria-hidden="true">
+      {[...tool.name][0]}
+    </span>
+  );
+}
+
 const PATHS = {
   tools: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   doctor: "M3 12h4l3-8 4 16 3-8h4",
@@ -26,6 +44,7 @@ export function Icon({ name }: { name: IconName }) {
 /** 对话框。不用 <dialog>：macOS 11 自带的 WebKit 还不支持。 */
 export function Dialog(props: {
   title: string;
+  icon?: ReactNode;
   children: ReactNode;
   actions: ReactNode;
   onClose: () => void;
@@ -68,7 +87,10 @@ export function Dialog(props: {
         tabIndex={-1}
         ref={box}
       >
-        <h2 id={titleId}>{props.title}</h2>
+        <h2 id={titleId}>
+          {props.icon}
+          {props.title}
+        </h2>
         <div className="dialog-body">{props.children}</div>
         <div className="dialog-actions">{props.actions}</div>
       </div>

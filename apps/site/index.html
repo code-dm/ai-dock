@@ -6,6 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <title>AIDock：帮你把 AI 工具装好</title>
 <meta name="description" content="AIDock 帮你在 macOS 和 Windows 上安装 ChatGPT、豆包、Kimi、WorkBuddy、TRAE、Claude Code 等 AI 工具。选一个，点安装，剩下的交给它。">
+<meta name="color-scheme" content="dark">
 <link rel="icon" href="/icon.png">
 <link rel="stylesheet" href="/style.css">
 <script src="/main.js" defer></script>
@@ -13,10 +14,13 @@
 <body>
 <header class="hero">
   <nav class="wrap nav" aria-label="主导航">
-    <a class="brand" href="/">AIDock</a>
-    <a href="/help/">安装帮助</a>
+    <a class="brand" href="/"><svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><path d="M256 116 380 396h-54l-26-62h-88l-26 62h-54zM256 214l-29 76h58z"/></svg>AIDock</a>
+    <a class="quiet" href="/help/">安装帮助</a>
   </nav>
   <div class="wrap">
+    <ul class="logos" aria-hidden="true">
+{{LOGOS}}
+    </ul>
     <h1>想用哪个 AI 工具，<br>点一下就装好</h1>
     <p class="lede">不用找官网，不用配环境。AIDock 从官方渠道下载，检查签名，再帮你装到电脑上。</p>
 
@@ -67,7 +71,7 @@
 
 <main>
   <section class="wrap show">
-    <img src="/app.png" width="1080" height="720" alt="AIDock 的工具列表：每个工具一张卡片，没装的显示“安装”，装好的显示“打开”">
+    <img class="shot" src="/app.png" width="1080" height="720" alt="AIDock 的工具列表：每个工具一张卡片，没装的显示“安装”，装好的显示“打开”">
     <ol class="steps">
       <li><strong>装好 AIDock</strong>用上面任意一种方式。</li>
       <li><strong>选一个工具，点“安装”</strong>需要的运行环境会一起准备好，下载断了可以接着下。</li>

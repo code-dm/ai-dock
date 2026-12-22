@@ -12,7 +12,7 @@ import {
 } from "../api";
 import { formatEta, formatSize } from "../format";
 import { useTasks, type Action, type Progress, type TaskQueue, type TaskState } from "../tasks";
-import { Dialog, ErrorText, Icon, Menu, type MenuItem } from "../ui";
+import { Dialog, ErrorText, Icon, Logo, Menu, type MenuItem } from "../ui";
 
 const GROUPS: { category: Category; title: string }[] = [
   { category: "chat", title: "聊天助手" },
@@ -65,7 +65,7 @@ export function ToolsPage(props: {
 
   return (
     <>
-      <header className="page-head">
+      <header className="page-head hero">
         <h1>AI 工具</h1>
         <p className="muted">选一个点“安装”，剩下的交给 AIDock。安装包都来自官方，并且会检查签名。</p>
       </header>
@@ -170,9 +170,7 @@ function ToolCard(props: {
   return (
     <article className="card" aria-label={tool.name} data-tool={tool.id}>
       <div className="card-top">
-        <div className="tile" data-category={tool.category} aria-hidden="true">
-          {[...tool.name][0]}
-        </div>
+        <Logo tool={tool} />
         <div className="card-title">
           <h3>{tool.name}</h3>
           <p className={installed ? "status on" : "status"}>{statusText(tool)}</p>
@@ -346,6 +344,7 @@ function InstallDialog(props: { tool: Tool; onClose: () => void; onConfirm: () =
   return (
     <Dialog
       title={`安装 ${tool.name}`}
+      icon={<Logo tool={tool} />}
       onClose={props.onClose}
       actions={
         <>
@@ -394,6 +393,7 @@ function UninstallDialog(props: { tool: Tool; onClose: () => void; onConfirm: ()
   return (
     <Dialog
       title={`卸载 ${tool.name}？`}
+      icon={<Logo tool={tool} />}
       onClose={props.onClose}
       actions={
         <>

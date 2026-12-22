@@ -75,7 +75,12 @@ export default function App() {
   return (
     <div className="app">
       <nav className="side" aria-label="主导航">
-        <div className="brand">AIDock</div>
+        <div className="brand">
+          <svg className="mark" viewBox="0 0 512 512" aria-hidden="true">
+            <path d="M256 116 380 396h-54l-26-62h-88l-26 62h-54zM256 214l-29 76h58z" />
+          </svg>
+          AIDock
+        </div>
         {PAGES.map((p) => (
           <button
             key={p.id}

@@ -1,48 +1,30 @@
 /* 需要兼容 macOS 11 自带的 WebKit：不使用 CSS 嵌套、:has()、light-dark() 等较新的特性 */
 :root {
-  color-scheme: light dark;
-  --bg: #f4f5f8;
-  --side: #e9ebf0;
-  --card: #ffffff;
-  --line: #dcdfe6;
-  --ink: #171a21;
-  --muted: #5a6170;
-  --brand: #2563eb;
-  --brand-hover: #1d4fd0;
-  --brand-ink: #1d4fd0;
-  --soft: #e8effd;
-  --hover: #eef0f4;
-  --ok: #157a3c;
-  --warn: #935300;
-  --warn-soft: #fdf1dc;
-  --bad: #c01f2e;
-  --shadow: 0 12px 40px rgba(20, 28, 50, 0.18);
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --frame: #171717;
+  --card: #101010;
+  --line: #282828;
+  --ink: #fafafa;
+  --muted: #a1a1a1;
+  --brand: #e5e5e5;
+  --brand-hover: #ffffff;
+  --on-brand: #171717;
+  --second: #262626;
+  --second-hover: #343434;
+  --hover: #262626;
+  --ok: #4cd38f;
+  --warn: #f5b84b;
+  --warn-soft: #2b2110;
+  --bad: #ff7a7d;
+  --shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+  /* 双层边框：卡片外面再套一圈深灰 */
+  --double: 0 0 0 4px var(--frame), 0 0 0 5px var(--line);
   font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
     "Microsoft YaHei", sans-serif;
   color: var(--ink);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #16181d;
-    --side: #101216;
-    --card: #1f2229;
-    --line: #333842;
-    --ink: #eceef2;
-    --muted: #a0a7b5;
-    --brand: #3b74f0;
-    --brand-hover: #5488f5;
-    --brand-ink: #8fb2ff;
-    --soft: #25324d;
-    --hover: #2a2e37;
-    --ok: #5ccf86;
-    --warn: #f0b45a;
-    --warn-soft: #3a2e1a;
-    --bad: #ff8088;
-    --shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
-  }
 }
 
 * {
@@ -89,7 +71,7 @@ ul {
 }
 
 .side {
-  background: var(--side);
+  border-right: 1px solid var(--line);
   padding: 20px 12px;
   display: flex;
   flex-direction: column;
@@ -97,14 +79,25 @@ ul {
 }
 
 .brand {
-  font-size: 18px;
-  font-weight: 700;
-  padding: 0 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 600;
+  padding: 0 10px 18px;
+}
+
+.mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--brand);
+  fill: var(--on-brand);
 }
 
 main {
   overflow-y: auto;
-  padding: 28px 32px 40px;
+  padding: 24px 28px 40px;
 }
 
 main > * {
@@ -116,22 +109,44 @@ main > * {
 }
 
 h1 {
-  font-size: 24px;
+  font-size: 26px;
+  font-weight: 600;
   line-height: 1.3;
   margin-bottom: 4px;
+}
+
+/* 模糊的彩光加细竖纹 */
+.hero {
+  padding: 34px 28px 30px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 13px),
+    radial-gradient(42% 90% at 12% 112%, rgba(168, 22, 72, 0.6), transparent 72%),
+    radial-gradient(38% 100% at 46% 116%, rgba(150, 66, 34, 0.55), transparent 74%),
+    radial-gradient(34% 90% at 78% -14%, rgba(38, 92, 100, 0.6), transparent 74%),
+    radial-gradient(24% 90% at 104% 100%, rgba(190, 190, 190, 0.32), transparent 74%), #0c0c0c;
+}
+
+.hero h1 {
+  font-size: 30px;
+}
+
+.hero .muted {
+  color: #cfcfcf;
 }
 
 .group {
   font-size: 14px;
   color: var(--muted);
   font-weight: 600;
-  margin: 24px 0 10px;
+  margin: 26px 0 14px;
 }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-  gap: 12px;
+  gap: 22px;
+  padding: 0 5px;
 }
 
 /* 按钮 */
@@ -144,7 +159,7 @@ button {
   border: 1px solid transparent;
   border-radius: 8px;
   background: var(--brand);
-  color: #fff;
+  color: var(--on-brand);
 }
 
 button:hover {
@@ -152,12 +167,14 @@ button:hover {
 }
 
 button.secondary {
-  background: var(--card);
-  border-color: var(--line);
+  background: var(--second);
   color: var(--ink);
 }
 
-button.secondary:hover,
+button.secondary:hover {
+  background: var(--second-hover);
+}
+
 button.ghost:hover {
   background: var(--hover);
 }
@@ -189,26 +206,41 @@ summary:focus-visible {
   outline-offset: 2px;
 }
 
+button.danger:hover {
+  background: rgba(255, 122, 125, 0.12);
+}
+
 button.nav {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 38px;
   padding: 0 12px;
   background: transparent;
-  color: var(--ink);
+  color: var(--muted);
   font-weight: 500;
   text-align: left;
 }
 
 button.nav:hover {
-  background: var(--hover);
+  color: var(--ink);
 }
 
 button.nav[aria-current] {
-  background: var(--card);
-  color: var(--brand-ink);
+  background: var(--frame);
+  color: var(--ink);
   font-weight: 600;
+}
+
+button.nav[aria-current]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -12px;
+  width: 3px;
+  background: var(--brand);
 }
 
 .icon {
@@ -232,13 +264,14 @@ button.nav[aria-current] {
 .panel {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 10px;
+  box-shadow: var(--double);
   padding: 16px;
 }
 
 .panel {
   padding: 20px;
-  margin-bottom: 14px;
+  margin: 0 5px 24px;
 }
 
 .panel h2 {
@@ -260,8 +293,7 @@ button.nav[aria-current] {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  background: var(--soft);
-  border-color: transparent;
+  background: var(--frame);
 }
 
 .banner > button {
@@ -287,8 +319,21 @@ button.nav[aria-current] {
   place-items: center;
   font-size: 19px;
   font-weight: 700;
-  background: var(--soft);
-  color: var(--brand-ink);
+  background: var(--second);
+  color: var(--ink);
+}
+
+/* 深色图标在深色背景上也要看得出边界 */
+img.tile {
+  background: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.dialog h2 .tile {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  font-size: 17px;
 }
 
 .card-title {
@@ -507,7 +552,7 @@ dt {
   place-items: center;
   max-width: none;
   padding: 24px;
-  background: rgba(10, 14, 25, 0.45);
+  background: rgba(0, 0, 0, 0.66);
 }
 
 .dialog {
@@ -516,13 +561,17 @@ dt {
   max-height: 100%;
   overflow-y: auto;
   padding: 24px;
+  border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--card);
-  box-shadow: var(--shadow);
+  box-shadow: var(--double), var(--shadow);
   outline: none;
 }
 
 .dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   font-size: 18px;
   margin-bottom: 14px;
 }
@@ -537,9 +586,10 @@ dt {
 /* 诊断与帮助 */
 .checks {
   list-style: none;
-  margin-bottom: 16px;
+  margin: 0 5px 22px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 10px;
+  box-shadow: var(--double);
   background: var(--card);
 }
 
@@ -623,7 +673,7 @@ dt {
   margin: 0;
 }
 
-/* 二维码要有白色边距，深色模式下才能扫 */
+/* 二维码要有白色边距，在深色背景上才能扫 */
 .qr img {
   display: block;
   margin: 0 auto 6px;

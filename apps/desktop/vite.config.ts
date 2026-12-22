@@ -12,6 +12,8 @@ export default defineConfig({
     strictPort: true,
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
+    // 工具图标在仓库根目录的 recipes/icons
+    fs: { allow: ["../.."] },
     watch: { ignored: ["**/src-tauri/**"] },
   },
   build: {

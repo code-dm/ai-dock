@@ -13,6 +13,8 @@ use crate::release;
 
 const SRC: &str = "apps/site";
 const SUPPORT: &str = "apps/desktop/src/support.json";
+/// 工具图标，和桌面应用共用。
+const ICONS: &str = "recipes/icons";
 const PAGES: [&str; 2] = ["index.html", "help/index.html"];
 const ASSETS: [&str; 4] = ["style.css", "main.js", "icon.png", "app.png"];
 
@@ -36,6 +38,13 @@ pub fn build(o: &Options, recipes: &[Recipe], out: &Path) -> Result<()> {
         let dest = out.join(page);
         fs::create_dir_all(dest.parent().unwrap_or(out))?;
         fs::write(dest, render(&html, &vars).with_context(|| page)?)?;
+    }
+    let icons = out.join("tools");
+    fs::create_dir_all(&icons)?;
+    for r in recipes {
+        let name = format!("{}.png", r.id);
+        fs::copy(Path::new(ICONS).join(&name), icons.join(&name))
+            .with_context(|| format!("缺少工具图标 {ICONS}/{name}"))?;
     }
     for f in ASSETS {
         fs::copy(Path::new(SRC).join(f), out.join(f)).with_context(|| format!("无法复制 {f}"))?;
@@ -77,8 +86,22 @@ fn variables(o: &Options, recipes: &[Recipe]) -> Result<Vars> {
         ("GET_URL", format!("https://get.{}", o.domain)),
         ("ICP", icp),
         ("TOOLS", tools(recipes)),
+        ("LOGOS", logos(recipes)),
         ("CONTACT", contact(&serde_json::from_str(&support)?)),
     ])
+}
+
+fn logo(r: &Recipe) -> String {
+    let id = escape(&r.id);
+    format!(r#"<img src="/tools/{id}.png" width="48" height="48" alt="">"#)
+}
+
+fn logos(recipes: &[Recipe]) -> String {
+    let items: Vec<_> = recipes
+        .iter()
+        .map(|r| format!("      <li>{}</li>", logo(r)))
+        .collect();
+    items.join("\n")
 }
 
 fn tools(recipes: &[Recipe]) -> String {
@@ -96,7 +119,8 @@ fn tools(recipes: &[Recipe]) -> String {
             false => format!(r#"<p class="note">{}</p>"#, escape(&notes.join("，"))),
         };
         out.push(format!(
-            "      <li><h3>{}</h3><p>{}</p>{note}</li>",
+            "      <li>{}<h3>{}</h3><p>{}</p>{note}</li>",
+            logo(r),
             escape(&r.name),
             escape(&r.description)
         ));
@@ -191,7 +215,13 @@ mod tests {
         ] {
             assert!(home.contains(s), "首页缺少 {s}");
         }
-        assert_eq!(home.matches("<li><h3>").count(), recipes.len());
+        assert_eq!(home.matches("<h3>").count(), recipes.len());
+        for r in &recipes {
+            let icon = format!("tools/{}.png", r.id);
+            // 首屏一次，工具列表一次
+            assert_eq!(home.matches(&format!("/{icon}")).count(), 2);
+            assert!(out.join(&icon).is_file());
+        }
         // 两种安装方式并列，两个系统都有
         assert_eq!(home.matches(r#"class="way""#).count(), 4);
         // 首页链接到的帮助小节都存在
