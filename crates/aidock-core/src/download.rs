@@ -81,6 +81,18 @@ impl Downloader {
         &self.client
     }
 
+    /// 查询文件当前的 ETag（没有时用 Last-Modified），用来判断文件是否有更新。
+    pub async fn etag(&self, url: &str) -> Option<String> {
+        let send = self.client.head(url).send();
+        let r = tokio::time::timeout(Duration::from_secs(20), send)
+            .await
+            .ok()?
+            .ok()?;
+        r.status()
+            .is_success()
+            .then(|| strong_validator(r.headers()))?
+    }
+
     /// 依次尝试 `urls`，下载到 `dest`，返回文件的 SHA-256（小写十六进制）。
     ///
     /// 给出 `sha256` 时，校验不一致的文件会被删除，并换下一个地址。

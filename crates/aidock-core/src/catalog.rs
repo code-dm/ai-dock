@@ -196,10 +196,12 @@ mod tests {
                 macos: Some(PlatformRecipe {
                     source: Source::Direct {
                         url: "https://example.com/Demo.dmg".into(),
+                        x64_url: None,
                     },
                     method: Method::Dmg {
                         app: "Demo.app".into(),
                     },
+                    min_os: None,
                     depends: vec![],
                     verify: Verify {
                         apple_team_id: Some("ABCDE12345".into()),

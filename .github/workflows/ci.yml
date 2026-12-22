@@ -147,6 +147,28 @@ jobs:
               echo "::error::卸载 $id 后命令仍然存在"; exit 1
             fi
           done
+      # 官方 dmg，约 600 MB；放在同一个任务里，少占一台 macOS 机器
+      - name: ChatGPT：安装 dmg、校验、重复安装、卸载（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          app=/Applications/ChatGPT.app
+          [ ! -e "$app" ] || { echo "::error::测试前已存在 $app"; exit 1; }
+          target/debug/aidock install chatgpt
+          codesign -dv "$app" 2>&1 | grep TeamIdentifier=2DC432GLL2
+          spctl --status || true
+          spctl --assess --type execute -v "$app"
+          lipo -archs "$app/Contents/MacOS/ChatGPT"
+          # 安装包已卸载挂载并清理，没有留下临时文件
+          if hdiutil info | grep -q '\.aidock'; then echo "::error::dmg 没有卸载"; exit 1; fi
+          if ls -A /Applications | grep aidock; then echo "::error::留下了临时文件"; exit 1; fi
+          if ls ~/.aidock/cache | grep chatgpt; then echo "::error::缓存没有清理"; exit 1; fi
+          target/debug/aidock list | tee list.txt
+          grep '^chatgpt .*已安装' list.txt
+          target/debug/aidock install chatgpt 2>&1 | tee again.txt
+          if grep '下载安装包' again.txt; then echo "::error::已是最新版却重新下载"; exit 1; fi
+          target/debug/aidock uninstall chatgpt
+          [ ! -e "$app" ] || { echo "::error::卸载后应用仍然存在"; exit 1; }
+          target/debug/aidock list | grep '^chatgpt .*未安装'
 
   # 端到端：在 Windows 上真实安装 ChatGPT（官方 MSIX，约 780 MB），校验微软签名后按当前用户安装
   e2e-msix:

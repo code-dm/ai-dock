@@ -29,6 +29,15 @@ pub enum ToolState {
         /// 安装时间（Unix 秒）。
         installed_at: u64,
     },
+    MacApp {
+        path: PathBuf,
+        bundle_id: String,
+        version: String,
+        /// 安装时下载链接的 ETag；没变说明已是最新，不必重新下载。
+        #[serde(default)]
+        etag: Option<String>,
+        installed_at: u64,
+    },
     Msix {
         /// Appx 包名，例如 `OpenAI.Codex`。
         name: String,

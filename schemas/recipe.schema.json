@@ -324,6 +324,13 @@
         "method": {
           "$ref": "#/$defs/Method"
         },
+        "min_os": {
+          "description": "最低系统版本，例如 `13.0`、`10.0.19041`。下载前检查，避免白下载几百 MB。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "source": {
           "$ref": "#/$defs/Source"
         },
@@ -378,6 +385,13 @@
             },
             "url": {
               "type": "string"
+            },
+            "x64_url": {
+              "description": "x64（Intel）专用链接，用于两种架构的文件名没有统一规律、`{arch}` 表达不了的情况；\n不填则都用 `url`。",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "additionalProperties": false,

@@ -96,6 +96,9 @@ impl Platforms {
 pub struct PlatformRecipe {
     pub source: Source,
     pub method: Method,
+    /// 最低系统版本，例如 `13.0`、`10.0.19041`。下载前检查，避免白下载几百 MB。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_os: Option<String>,
     /// 该平台上依赖的运行时或工具（目前支持 `node`、`git`），由 AIDock 先行安装。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends: Vec<Dependency>,
@@ -109,7 +112,13 @@ pub struct PlatformRecipe {
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Source {
     /// 厂商官方下载链接（固定版本链接或 latest 链接）。
-    Direct { url: String },
+    Direct {
+        url: String,
+        /// x64（Intel）专用链接，用于两种架构的文件名没有统一规律、`{arch}` 表达不了的情况；
+        /// 不填则都用 `url`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x64_url: Option<String>,
+    },
     /// 微软商店：通过 displaycatalog + SFS 接口获取官方 MSIX；
     /// 若提供 `fallback_direct`，会与厂商 CDN 比较版本取较新者。
     MsStore {

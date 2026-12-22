@@ -3,10 +3,10 @@
 //! * 清单：解析与校验（[`recipe`]）、签名与验签（[`catalog`]）、内置清单（[`builtin`]）。
 //! * 下载与解压：[`download`]（多镜像、断点续传、SHA-256）、[`archive`]。
 //! * 安装：[`engine`] 负责编排；[`runtime`] 管理私有 Node，[`npm`] 安装 npm 包并生成命令；
-//!   [`msix`] 校验并安装 Windows MSIX 包，[`msstore`] 查询微软商店的最新版本。
+//!   [`macapp`] 校验并安装 macOS dmg，[`msix`] 校验并安装 Windows MSIX 包，[`msstore`] 查询微软商店的最新版本。
 //! * 状态：[`detect`] 检测是否已安装，[`state`] 记录安装信息，[`paths`] 管理 `~/.aidock/bin` 与 PATH。
 //!
-//! 尚未实现（M2 后续）：dmg / exe / msi 执行器、macOS 签名校验、从微软商店接口下载、自动安装 Git。
+//! 尚未实现（M2 后续）：zip / pkg / exe / msi 执行器、从微软商店接口下载、自动安装 Git。
 
 pub mod archive;
 pub mod builtin;
@@ -15,6 +15,7 @@ pub mod detect;
 pub mod download;
 pub mod engine;
 pub mod env;
+pub mod macapp;
 pub mod msix;
 pub mod msstore;
 pub mod npm;

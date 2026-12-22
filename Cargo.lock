@@ -36,6 +36,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "os_info",
+ "plist",
  "quick-xml",
  "reqwest",
  "rustls",

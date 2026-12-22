@@ -126,7 +126,15 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
 
     // 来源字段
     match &pr.source {
-        Source::Direct { url } | Source::Script { url } | Source::Web { url } => {
+        Source::Direct { url, x64_url } => {
+            if let Err(m) = check_url(url, true) {
+                out.push(("source.url", m));
+            }
+            if let Some(Err(m)) = x64_url.as_ref().map(|u| check_url(u, true)) {
+                out.push(("source.x64_url", m));
+            }
+        }
+        Source::Script { url } | Source::Web { url } => {
             if let Err(m) = check_url(url, true) {
                 out.push(("source.url", m));
             }
@@ -224,6 +232,28 @@ fn validate_platform(platform: Platform, pr: &PlatformRecipe) -> Vec<(&'static s
             ));
         }
         _ => {}
+    }
+
+    if let Method::Dmg { app } | Method::Zip { app } = &pr.method {
+        if !app.ends_with(".app") || app.starts_with('.') || app.contains(['/', '\\', ':']) {
+            out.push(("method.app", "应为 `名称.app`，不能包含路径".into()));
+        }
+        if v.apple_team_id.is_none() {
+            out.push((
+                "verify.apple_team_id",
+                "macOS 应用必须校验 Apple Team ID".into(),
+            ));
+        }
+        if pr.detect.bundle_id.is_none() {
+            out.push(("detect.bundle_id", "macOS 应用必须提供 bundle_id".into()));
+        }
+    }
+    if pr
+        .min_os
+        .as_deref()
+        .is_some_and(|v| crate::msix::parse_version(v).is_none())
+    {
+        out.push(("min_os", "应为 13.0 这样的版本号".into()));
     }
 
     // 安装检测
@@ -331,6 +361,35 @@ platforms:
     fn rejects_unknown_fields() {
         let text = CHATGPT.replace("notes:", "nots:");
         assert!(matches!(parse_yaml(&text), Err(RecipeError::Parse(_))));
+    }
+
+    #[test]
+    fn dmg_requires_team_bundle_id_and_plain_app_name() {
+        let good = include_str!("../../../recipes/chatgpt.yaml");
+        assert!(parse_yaml(good).is_ok());
+        for (from, to, field) in [
+            (
+                "      apple_team_id: 2DC432GLL2\n",
+                "      sha256: null\n",
+                "verify.apple_team_id",
+            ),
+            (
+                "      bundle_id: com.openai.codex\n",
+                "      path: /Applications/ChatGPT.app\n",
+                "detect.bundle_id",
+            ),
+            ("app: ChatGPT.app", "app: ../ChatGPT.app", "method.app"),
+            ("app: ChatGPT.app", "app: ChatGPT", "method.app"),
+            ("min_os: \"13.0\"", "min_os: Ventura", "min_os"),
+            ("x64_url: https:", "x64_url: http:", "source.x64_url"),
+        ] {
+            assert!(good.contains(from), "{from}");
+            let err = parse_yaml(&good.replace(from, to)).unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("platforms.macos.{field}")),
+                "{to}: {err}"
+            );
+        }
     }
 
     #[test]

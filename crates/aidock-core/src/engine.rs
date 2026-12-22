@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::detect::{self, Status};
 use crate::download::{DownloadError, Downloader};
 use crate::env::Environment;
+use crate::macapp::{self, MacAppError};
 use crate::msix::{self, MsixError};
 use crate::npm::{self, NpmError};
 use crate::runtime::{self, NodeRuntime, RuntimeError};
@@ -80,6 +81,14 @@ pub enum EngineError {
     Npm(#[from] NpmError),
     #[error("{0}")]
     Msix(#[from] MsixError),
+    #[error("{0}")]
+    MacApp(#[from] MacAppError),
+    #[error("{name} 需要系统版本 {need} 或更高，当前是 {have}。请先升级系统")]
+    OsTooOld {
+        name: String,
+        need: String,
+        have: String,
+    },
     #[error("{0}")]
     Download(#[from] DownloadError),
     #[error("{0}")]
@@ -157,6 +166,19 @@ impl Engine {
         on(Event::Step {
             step: Step::CheckDependencies,
         });
+        if let Some(need) = &pr.min_os
+            && let (Some(n), Some(h)) = (
+                msix::parse_version(need),
+                msix::parse_version(&self.env.os_version),
+            )
+            && h < n
+        {
+            return Err(EngineError::OsTooOld {
+                name: r.name.clone(),
+                need: need.clone(),
+                have: self.env.os_version.clone(),
+            });
+        }
         if pr.depends.contains(&Dependency::Git) && !has_git().await {
             return Err(EngineError::NeedGit);
         }
@@ -194,6 +216,14 @@ impl Engine {
                 Method::Msix,
             ) => {
                 let version = self.install_msix(r, pr, product_id, url, on).await?;
+                (Some(version), Vec::new())
+            }
+            (Source::Direct { url, x64_url }, Method::Dmg { app }) => {
+                let url = match (self.env.host_arch, x64_url) {
+                    (Some(crate::env::Arch::X64), Some(u)) => u,
+                    _ => url,
+                };
+                let version = self.install_dmg(r, pr, url, app, on).await?;
                 (Some(version), Vec::new())
             }
             (_, m) => return Err(EngineError::MethodNotYet(method_name(m))),
@@ -244,7 +274,7 @@ impl Engine {
         if let Some(v) = msix::installed_version(&identity.name).await?
             && is_latest(&v)
         {
-            self.record_msix(r, &identity.name, &v)?;
+            // 不登记：可能是用户自己装的，不能让 AIDock 卸载它
             return Ok(v);
         }
 
@@ -298,6 +328,117 @@ impl Engine {
         Ok(manifest.version)
     }
 
+    /// 下载 dmg，校验签名、公证与 bundle id 后拷贝到“应用程序”，返回版本号。
+    async fn install_dmg(
+        &self,
+        r: &Recipe,
+        pr: &PlatformRecipe,
+        url: &str,
+        app_name: &str,
+        on: EventFn<'_>,
+    ) -> Result<String, EngineError> {
+        let arch = self
+            .env
+            .host_arch
+            .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
+        // 清单校验已保证两者存在；这里再次要求，绝不在缺少校验信息时安装
+        let (Some(team), Some(bundle_id)) = (&pr.verify.apple_team_id, &pr.detect.bundle_id) else {
+            return Err(MacAppError::WrongPackage("清单缺少签名或 bundle id".into()).into());
+        };
+        let url = crate::env::expand_url(url, arch);
+        let etag = self.dl.etag(&url).await;
+
+        let target = macapp::target_path(&macapp::app_dirs(), app_name)?;
+        if let Some(have) = macapp::read_app(&target).filter(|a| a.bundle_id == *bundle_id) {
+            let up_to_date = match State::load(&self.home)?.tools.get(&r.id) {
+                Some(ToolState::MacApp { etag: old, .. }) => etag.is_some() && *old == etag,
+                // 用户自己装的：这类应用会自行更新，不重复安装，也不登记（免得被 AIDock 卸载）
+                _ => true,
+            };
+            if up_to_date {
+                return Ok(have.version);
+            }
+        }
+        // 下载前就检查，免得下完几百 MB 才发现装不了
+        macapp::ensure_not_running(&target).await?;
+        macapp::check_replaceable(&target, bundle_id, team).await?;
+
+        let cache = self.home.join("cache");
+        let file = cache.join(format!("{}-{arch}.dmg", r.id));
+        let tag_file = cache.join(format!("{}-{arch}.dmg.etag", r.id));
+        // 上次下载好但没装成时直接复用，下面照样完整校验
+        let reusable = file.is_file()
+            && etag.is_some()
+            && std::fs::read_to_string(&tag_file).ok().as_deref() == etag.as_deref();
+        if !reusable {
+            on(Event::Step {
+                step: Step::Download,
+            });
+            let _ = std::fs::remove_file(&tag_file);
+            let progress = |downloaded, total| {
+                on(Event::Download {
+                    what: r.name.clone(),
+                    downloaded,
+                    total,
+                })
+            };
+            self.dl
+                .download(&[url], &file, pr.verify.sha256.as_deref(), &progress)
+                .await?;
+            if let Some(t) = &etag {
+                std::fs::write(&tag_file, t)?;
+            }
+        }
+
+        on(Event::Step { step: Step::Verify });
+        let checked = async {
+            let mnt = macapp::Mounted::attach(&file, &cache.join(format!("mnt-{}", r.id))).await?;
+            let app = mnt.app(app_name);
+            let info = macapp::read_app(&app)
+                .ok_or_else(|| MacAppError::WrongPackage(format!("安装包中没有找到 {app_name}")))?;
+            if info.bundle_id != *bundle_id {
+                return Err(MacAppError::WrongPackage(format!(
+                    "应用标识应为 {bundle_id}，实际是 {}",
+                    info.bundle_id
+                )));
+            }
+            macapp::verify_signature(&app, team).await?;
+            Ok((mnt, app, info.version))
+        }
+        .await;
+        let (mnt, app, version) = match checked {
+            Ok(v) => v,
+            Err(e) => {
+                // 没通过校验的文件不留在磁盘上
+                let _ = std::fs::remove_file(&file);
+                let _ = std::fs::remove_file(&tag_file);
+                return Err(e.into());
+            }
+        };
+
+        on(Event::Step {
+            step: Step::InstallApp,
+        });
+        macapp::ensure_not_running(&target).await?;
+        macapp::install(&app, &target).await?;
+        drop(mnt);
+        let mut state = State::load(&self.home)?;
+        state.tools.insert(
+            r.id.clone(),
+            ToolState::MacApp {
+                path: target,
+                bundle_id: bundle_id.clone(),
+                version: version.clone(),
+                etag,
+                installed_at: now_secs(),
+            },
+        );
+        state.save(&self.home)?;
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(&tag_file);
+        Ok(version)
+    }
+
     fn record_msix(&self, r: &Recipe, name: &str, version: &str) -> io::Result<()> {
         let mut state = State::load(&self.home)?;
         state.tools.insert(
@@ -334,6 +475,18 @@ impl Engine {
     pub async fn uninstall(&self, r: &Recipe, on: EventFn<'_>) -> Result<(), EngineError> {
         let _lock = InstallLock::acquire(&self.home)?.ok_or(EngineError::Busy)?;
         let mut state = State::load(&self.home)?;
+        if let Some(ToolState::MacApp {
+            path, bundle_id, ..
+        }) = state.tools.get(&r.id)
+        {
+            on(Event::Step {
+                step: Step::RemovePackage,
+            });
+            macapp::uninstall(path, bundle_id).await?;
+            state.tools.remove(&r.id);
+            state.save(&self.home)?;
+            return Ok(());
+        }
         if let Some(ToolState::Msix { name, .. }) = state.tools.get(&r.id) {
             on(Event::Step {
                 step: Step::RemovePackage,
@@ -454,8 +607,8 @@ mod tests {
     async fn reports_unsupported_platform() {
         let home = tempfile::tempdir().unwrap();
         let e = engine(home.path(), Some(Platform::Macos));
-        // ChatGPT 目前只有 Windows 清单
-        let chatgpt = recipe("chatgpt");
+        let mut chatgpt = recipe("chatgpt");
+        chatgpt.platforms.macos = None;
         assert_eq!(e.status(&chatgpt).await, ToolStatus::Unsupported);
         assert!(matches!(
             e.install(&chatgpt, &|_| {}).await,
@@ -464,9 +617,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn old_systems_are_rejected_before_downloading() {
+        let home = tempfile::tempdir().unwrap();
+        let mut e = engine(home.path(), Some(Platform::Macos));
+        e.env.os_version = "12.7.6".into();
+        let no_download = |ev: Event| assert!(!matches!(ev, Event::Download { .. }));
+        assert!(matches!(
+            e.install(&recipe("chatgpt"), &no_download).await,
+            Err(EngineError::OsTooOld { .. })
+        ));
+    }
+
+    #[tokio::test]
     async fn unimplemented_methods_are_reported() {
         let home = tempfile::tempdir().unwrap();
-        let e = engine(home.path(), Some(Platform::Windows));
+        let mut e = engine(home.path(), Some(Platform::Windows));
+        e.env.os_version = "10.0.26100".into();
         let mut r = recipe("chatgpt");
         r.platforms.windows.as_mut().unwrap().method = Method::Msi;
         assert!(matches!(

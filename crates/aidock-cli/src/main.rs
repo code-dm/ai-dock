@@ -214,6 +214,8 @@ async fn install(id: &str) -> ExitCode {
                 }
             } else if cfg!(windows) {
                 println!("  可以在开始菜单里找到它。");
+            } else {
+                println!("  可以在“启动台”或“应用程序”里找到它。");
             }
             ExitCode::SUCCESS
         }

@@ -1,7 +1,8 @@
 # yaml-language-server: $schema=../schemas/recipe.schema.json
 # Windows 安装方式参考 zktww/chatgpt-installer（MIT）：官方 MSIX + 微软签名与包身份校验。
 # 已向微软商店目录核实（2026-12-22）：包名为 OpenAI.Codex，没有 VCLibs 等框架依赖，要求 Windows 10 2004 以上。
-# TODO(M5)：补充 macOS（官方 dmg + OpenAI 的 Apple Team ID，需核实后填写）。
+# macOS 的 Team ID、bundle id、最低系统版本读自官方安装包（2026-12-22）。旧地址 sidekick/public/ChatGPT.dmg
+# 已停止更新，不要使用。两种架构的文件名不统一，所以单独写 x64_url。
 id: chatgpt
 name: ChatGPT
 description: OpenAI 推出的 AI 助手，可以聊天、写作、分析文件
@@ -9,12 +10,24 @@ category: chat
 homepage: https://chatgpt.com
 notes: 需当地网络与服务可用
 platforms:
+  macos:
+    source:
+      type: direct
+      url: https://persistent.oaistatic.com/codex-app-prod/ChatGPT.dmg
+      x64_url: https://persistent.oaistatic.com/codex-app-prod/ChatGPT-latest-x64.dmg
+    method: { type: dmg, app: ChatGPT.app }
+    min_os: "13.0"
+    verify:
+      apple_team_id: 2DC432GLL2
+    detect:
+      bundle_id: com.openai.codex
   windows:
     source:
       type: ms-store
       product_id: 9PLM9XGG6VKS
       fallback_direct: https://persistent.oaistatic.com/codex-app-prod/ChatGPT-{arch}.msix
     method: { type: msix }
+    min_os: 10.0.19041
     verify:
       authenticode:
         subject_contains: CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B
