@@ -198,6 +198,23 @@ fn write_entry(entry: &Path, target: &Path) -> io::Result<()> {
     )
 }
 
+/// 新打开的终端能否找到 `~/.aidock/bin` 里的命令。
+#[cfg(unix)]
+pub fn is_on_path() -> bool {
+    std::env::home_dir()
+        .and_then(|h| std::fs::read_to_string(h.join(".zprofile")).ok())
+        .is_some_and(|c| c.contains(PROFILE_BEGIN))
+}
+
+/// 新打开的终端能否找到 `~/.aidock/bin` 里的命令。
+#[cfg(windows)]
+pub fn is_on_path() -> bool {
+    bin_dir().is_ok_and(|d| {
+        win::user_path()
+            .is_ok_and(|p| windows_path_with_aidock(&p, &d.display().to_string()).is_none())
+    })
+}
+
 /// 把目录加入用户 PATH。返回是否做了修改。
 #[cfg(unix)]
 pub fn ensure_on_path(_dir: &Path) -> io::Result<bool> {
@@ -232,6 +249,12 @@ mod win {
 
     use winreg::RegKey;
     use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, RegType};
+
+    pub fn user_path() -> io::Result<String> {
+        let env =
+            RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Environment", KEY_READ)?;
+        Ok(raw_to_string(&env.get_raw_value("Path")?.bytes))
+    }
 
     pub fn add_user_path(dir: &str) -> io::Result<bool> {
         let env = RegKey::predef(HKEY_CURRENT_USER)

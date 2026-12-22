@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 // Tauri 期望固定端口；TAURI_DEV_HOST 用于真机调试。
@@ -15,6 +15,10 @@ export default defineConfig({
     watch: { ignored: ["**/src-tauri/**"] },
   },
   build: {
-    target: "es2021",
+    // macOS 11 自带的 WebKit 对应 Safari 14
+    target: ["es2021", "safari14"],
+  },
+  test: {
+    environment: "jsdom",
   },
 });

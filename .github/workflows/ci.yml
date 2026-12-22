@@ -82,7 +82,7 @@ jobs:
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
-      - run: pnpm typecheck
+      - run: pnpm typecheck && pnpm test
         working-directory: apps/desktop
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -103,6 +103,26 @@ jobs:
             echo "::error title=tauri build 失败::${msg}"
             exit 1
           fi
+      - name: 操作真实窗口：安装、取消、打开、卸载、诊断（Windows）
+        if: runner.os == 'Windows'
+        run: node scripts/ci/gui-e2e.mjs target/release/AIDock.exe gui-shots
+      # macOS 的 WebKit 没有调试端口，只确认能启动并显示窗口
+      - name: 启动 AIDock 并截图（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p gui-shots
+          target/release/AIDock & pid=$!
+          sleep 12
+          kill -0 $pid || { echo "::error::AIDock 启动后退出了"; exit 1; }
+          screencapture -x gui-shots/macos.png || true
+          kill $pid
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gui-shots-${{ runner.os }}
+          path: gui-shots
+          if-no-files-found: ignore
+          retention-days: 7
 
   # 端到端：真实安装 npm 工具，在没有系统 Node 的 PATH 下运行，再卸载。
   # 每个系统只用一个任务依次测试各个工具：GitHub 的 macOS 机器经常排队，少占一台是一台。
@@ -190,6 +210,18 @@ jobs:
           Check (-not (Test-Path "$rt\.git-staging")) '留下了临时文件'
           Check (-not (Get-ChildItem "$env:USERPROFILE\.aidock\cache" -Filter 'PortableGit*')) '缓存没有清理'
           & $aidock doctor
+          Check ($LASTEXITCODE -eq 0) '诊断发现异常'
+
+          # 打开命令行工具：应当在新的终端窗口里运行
+          & $aidock open claude-code
+          Check ($LASTEXITCODE -eq 0) '无法打开 Claude Code'
+          Start-Sleep 8
+          $p = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '/k claude' })
+          Check ($p.Count) '没有打开终端窗口'
+          $children = @(Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -in $p.ProcessId -and $_.Name -ne 'conhost.exe' })
+          $children | Format-Table ProcessId, Name, CommandLine
+          Check ($children.Count) '终端里没有运行 Claude Code'
+          $p | ForEach-Object { taskkill /T /F /PID $_.ProcessId | Out-Null }
 
           # 把包装命令的最后一步换成打印环境，确认工具实际拿到的变量
           $cmd = "$env:USERPROFILE\.aidock\bin\claude.cmd"
@@ -278,6 +310,16 @@ jobs:
           $p = Get-AppxPackage -Name OpenAI.Codex
           if (-not $p) { throw 'Get-AppxPackage 查不到 OpenAI.Codex' }
           $p | Format-List Name, Version, Architecture, SignatureKind, Publisher
+      - name: 打开 ChatGPT
+        shell: pwsh
+        run: |
+          target/debug/aidock.exe open chatgpt
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Sleep 12
+          $p = @(Get-Process | Where-Object { $_.Path -like '*\WindowsApps\OpenAI.Codex_*' })
+          $p | Format-Table Id, Name, Path
+          if (-not $p.Count) { throw 'ChatGPT 没有启动' }
+          $p | Stop-Process -Force -ErrorAction Ignore
       - name: 检测、重复安装（不应重新下载）、卸载
         shell: bash
         run: |

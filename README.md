@@ -7,6 +7,8 @@ AIDock 是一个帮助非专业用户安装 AI 工具的桌面助手，支持 Wo
 > - **M1 安装 AIDock 本身**：一行命令安装脚本、发布流程、内置 `aidock` 命令、自动更新。
 > - **M2 安装引擎（进行中）**：已支持 npm 类工具（Claude Code、Codex CLI）和桌面应用（ChatGPT、豆包、Kimi、WorkBuddy、TRAE CN）。
 >   安装方式覆盖 macOS 的 dmg / zip / pkg 和 Windows 的 MSIX / exe / msi，安装前都校验厂商签名。从微软商店接口下载还在开发。
+> - **M3 图形界面（进行中）**：工具列表、安装进度与取消、排队、打开、更新、卸载、环境诊断、清理空间、帮助。
+>   客服信息填在 `apps/desktop/src/support.json`，留空的项不显示。
 
 ## 目录结构
 
@@ -43,6 +45,8 @@ cargo run -p aidock-cli -- install claude-code    # 仅限 macOS / Windows
 cargo run -p aidock-cli -- check recipes/chatgpt.yaml
 
 cd apps/desktop && pnpm install && pnpm tauri dev    # 仅限 macOS / Windows
+cd apps/desktop && pnpm dev      # 只看界面：用浏览器打开 http://localhost:1420，数据是模拟的（src/mock.ts）
+cd apps/desktop && pnpm test     # 界面交互测试
 ```
 
 ## 安装 AIDock
@@ -74,7 +78,7 @@ irm https://get.aidock.cn/install.ps1 | iex              # Windows
 
 安全规则由 `aidock-core/src/recipe.rs` 强制执行：
 
-- 下载链接必须使用 https，且只允许 `{arch}` 这一个占位符。
+- 下载链接必须使用 https，占位符只允许 `{arch}`，以及 `versioned` 来源里的 `{version}`。
 - 二进制安装包必须提供厂商签名校验：macOS 用 `apple_team_id`，Windows 用 `authenticode`。如果链接带固定版本号，可以改为提供 `sha256`。
 - MSIX 安装包必须同时校验 Authenticode 签名和包身份（`msix_identity`）。
 - 脚本安装必须提供 `sha256`。

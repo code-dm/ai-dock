@@ -1,66 +1,109 @@
-import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   checkUpdate,
-  getCliStatus,
   getEnvironment,
-  installCli,
   installUpdate,
-  type CliStatus,
+  listTools,
+  quit,
+  toError,
   type EnvironmentInfo,
+  type ErrorInfo,
+  type Tool,
   type UpdateInfo,
 } from "./api";
+import { DoctorPage } from "./pages/Doctor";
+import { HelpPage } from "./pages/Help";
+import { SettingsPage } from "./pages/Settings";
+import { ToolsPage } from "./pages/Tools";
+import { TaskQueue, useBusy } from "./tasks";
+import { Dialog, ErrorText, Icon, type IconName } from "./ui";
 
-const PLATFORM_NAMES = { macos: "macOS", windows: "Windows" } as const;
+const PAGES = [
+  { id: "tools", title: "工具" },
+  { id: "doctor", title: "诊断" },
+  { id: "help", title: "帮助" },
+  { id: "settings", title: "设置" },
+] as const satisfies readonly { id: IconName; title: string }[];
+
+type PageId = (typeof PAGES)[number]["id"];
 
 export default function App() {
+  const [page, setPage] = useState<PageId>("tools");
   const [env, setEnv] = useState<EnvironmentInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [tools, setTools] = useState<Tool[] | null>(null);
+  const [error, setError] = useState<ErrorInfo | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      setTools(await listTools());
+      setError(null);
+    } catch (e) {
+      setError(toError(e));
+    }
+  }, []);
+  // 队列放在最外层：切换页面不影响正在进行的安装
+  const [queue] = useState(() => new TaskQueue(reload));
+  const busy = useBusy(queue);
 
   useEffect(() => {
-    getEnvironment().then(setEnv, (e) => setError(String(e)));
-  }, []);
+    getEnvironment().then(setEnv, () => {});
+    void reload();
+  }, [reload]);
+
+  // 从别处回到 AIDock 时刷新，用户可能刚手动装好或卸载了什么
+  const last = useRef(Date.now());
+  useEffect(() => {
+    const onFocus = () => {
+      if (queue.busy() || Date.now() - last.current < 10_000) return;
+      last.current = Date.now();
+      void reload();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [queue, reload]);
 
   return (
-    <main className="page">
-      <header>
-        <h1>AIDock</h1>
-        <p className="subtitle">AI 工具安装助手</p>
-      </header>
-
-      <UpdateBanner />
-
-      <section className="card">
-        <h2>本机环境</h2>
-        {error && <p className="error">读取环境信息失败：{error}</p>}
-        {!env && !error && <p>正在检测…</p>}
-        {env && (
-          <dl>
-            <dt>系统</dt>
-            <dd>
-              {env.osName} {env.osVersion}
-            </dd>
-            <dt>平台</dt>
-            <dd>{env.platform ? PLATFORM_NAMES[env.platform] : "不支持"}</dd>
-            <dt>架构</dt>
-            <dd>{env.arch ?? "不支持"}</dd>
-            <dt>AIDock 版本</dt>
-            <dd>{env.appVersion}</dd>
-          </dl>
+    <div className="app">
+      <nav className="side" aria-label="主导航">
+        <div className="brand">AIDock</div>
+        {PAGES.map((p) => (
+          <button
+            key={p.id}
+            className="nav"
+            aria-current={page === p.id ? "page" : undefined}
+            onClick={() => setPage(p.id)}
+          >
+            <Icon name={p.id} />
+            {p.title}
+          </button>
+        ))}
+      </nav>
+      <main key={page}>
+        <UpdateBanner busy={busy} />
+        {page === "tools" && (
+          <ToolsPage
+            tools={tools}
+            error={error}
+            queue={queue}
+            isMac={env?.platform === "macos"}
+            onReload={() => void reload()}
+          />
         )}
-      </section>
-
-      <CliCard />
-
-      <p className="hint">工具列表与一键安装将在后续版本提供。</p>
-    </main>
+        {page === "doctor" && <DoctorPage />}
+        {page === "help" && <HelpPage />}
+        {page === "settings" && <SettingsPage env={env} busy={busy} />}
+      </main>
+      <CloseGuard />
+    </div>
   );
 }
 
 /** 有新版本时显示；开发版不启用自动更新，什么也不显示。 */
-function UpdateBanner() {
+function UpdateBanner({ busy }: { busy: boolean }) {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  const [state, setState] = useState<"idle" | "installing" | "error">("idle");
-  const [message, setMessage] = useState("");
+  const [installing, setInstalling] = useState(false);
+  const [error, setError] = useState<ErrorInfo | null>(null);
 
   useEffect(() => {
     // 检查失败不打扰用户（比如离线），下次启动再查
@@ -70,68 +113,50 @@ function UpdateBanner() {
   if (!update) return null;
 
   const onInstall = () => {
-    setState("installing");
+    setInstalling(true);
+    setError(null);
     installUpdate().catch((e) => {
-      setState("error");
-      setMessage(String(e));
+      setInstalling(false);
+      setError(toError(e));
     });
   };
 
   return (
-    <section className="card banner">
+    <section className="panel banner">
       <div>
-        <strong>发现新版本 {update.version}</strong>
-        {update.notes && <p className="notes">{update.notes}</p>}
-        {state === "error" && <p className="error">更新失败：{message}</p>}
+        <strong>AIDock 有新版本 {update.version}</strong>
+        {update.notes && <p className="muted">{update.notes}</p>}
+        {error && <ErrorText error={error} />}
       </div>
-      <button onClick={onInstall} disabled={state === "installing"}>
-        {state === "installing" ? "正在更新…" : "立即更新"}
+      <button onClick={onInstall} disabled={installing || busy}>
+        {installing ? "正在更新…" : "更新并重启"}
       </button>
     </section>
   );
 }
 
-/** 首次启动时提供“安装命令行工具”：手动拖拽安装的用户 PATH 里没有 aidock。 */
-function CliCard() {
-  const [status, setStatus] = useState<CliStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-
+/** 安装过程中关闭窗口时先确认。 */
+function CloseGuard() {
+  const [open, setOpen] = useState(false);
   useEffect(() => {
-    getCliStatus().then(setStatus, () => {});
+    const off = listen("close-requested", () => setOpen(true));
+    return () => void off.then((f) => f());
   }, []);
-
-  if (!status || !status.bundled) return null;
-
-  const onInstall = async () => {
-    setBusy(true);
-    try {
-      const entry = await installCli();
-      setStatus({ ...status, installed: true });
-      setMessage({ ok: true, text: `已安装到 ${entry}，重新打开终端后即可使用 aidock 命令。` });
-    } catch (e) {
-      setMessage({ ok: false, text: `安装失败：${String(e)}` });
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  if (!open) return null;
   return (
-    <section className="card banner">
-      <div>
-        <strong>命令行工具</strong>
-        <p className="notes">
-          {status.installed
-            ? "已安装。客服远程指导时，可以在终端中运行 aidock doctor。"
-            : "安装后可以在终端中使用 aidock 命令，方便客服远程协助。"}
-        </p>
-        {message && <p className={message.ok ? "ok" : "error"}>{message.text}</p>}
-      </div>
-      {!status.installed && (
-        <button onClick={onInstall} disabled={busy}>
-          {busy ? "正在安装…" : "安装命令行工具"}
-        </button>
-      )}
-    </section>
+    <Dialog
+      title="正在安装，确定要退出吗？"
+      onClose={() => setOpen(false)}
+      actions={
+        <>
+          <button className="danger" onClick={() => void quit()}>
+            仍然退出
+          </button>
+          <button onClick={() => setOpen(false)}>继续安装</button>
+        </>
+      }
+    >
+      <p>现在退出，工具可能装不完整，需要重新安装。</p>
+    </Dialog>
   );
 }

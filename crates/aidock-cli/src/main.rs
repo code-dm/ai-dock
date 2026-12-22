@@ -6,10 +6,8 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 
 use aidock_core::engine::{Engine, Event, ToolStatus};
-use aidock_core::env::Environment;
-use aidock_core::runtime::NodeRuntime;
 use aidock_core::types::Recipe;
-use aidock_core::{builtin, recipe};
+use aidock_core::{builtin, doctor as diagnose, recipe};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -27,6 +25,8 @@ enum Command {
     List,
     /// 安装一个工具，例如：aidock install claude-code
     Install { id: String },
+    /// 打开已安装的工具
+    Open { id: String },
     /// 卸载一个通过 AIDock 安装的工具
     Uninstall { id: String },
     /// 校验清单文件
@@ -40,60 +40,32 @@ enum Command {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     match Cli::parse().command {
-        Command::Doctor => doctor(),
+        Command::Doctor => doctor().await,
         Command::List => list().await,
         Command::Install { id } => install(&id).await,
+        Command::Open { id } => open(&id).await,
         Command::Uninstall { id } => uninstall(&id).await,
         Command::Check { files } => check(&files),
     }
 }
 
-fn doctor() -> ExitCode {
-    let env = Environment::detect();
-    println!("AIDock {}", env!("CARGO_PKG_VERSION"));
-    println!("系统：{} {}", env.os_name, env.os_version);
-    println!(
-        "平台：{}",
-        env.platform
-            .map_or("不支持（仅支持 macOS 和 Windows）", |p| p.as_str())
-    );
-    let arch =
-        |a: Option<aidock_core::env::Arch>| a.map_or("不支持".to_string(), |a| a.to_string());
-    if env.host_arch != env.arch {
-        println!(
-            "架构：{}（程序以 {} 转译运行）",
-            arch(env.host_arch),
-            arch(env.arch)
-        );
-    } else {
-        println!("架构：{}", arch(env.arch));
-    }
-    if let Ok(home) = aidock_core::paths::aidock_home() {
-        let node = NodeRuntime::location(&home);
-        println!(
-            "Node.js（AIDock 私有）：{}",
-            node.installed_version().map_or(
-                "未安装（安装需要它的工具时会自动安装）".into(),
-                |v| format!("v{v}")
-            )
-        );
-        if cfg!(windows) {
-            let git = aidock_core::git::GitRuntime::location(&home).installed_version();
-            println!(
-                "Git：{}",
-                match (aidock_core::engine::has_git(), git) {
-                    (true, _) => "使用系统中已安装的".into(),
-                    (false, Some(v)) => format!("{v}（AIDock 私有）"),
-                    (false, None) => "未安装（安装需要它的工具时会自动安装）".into(),
-                }
-            );
+async fn doctor() -> ExitCode {
+    let (engine, all) = match (engine(), recipes()) {
+        (Ok(e), Ok(r)) => (e, r),
+        (Err(c), _) | (_, Err(c)) => return c,
+    };
+    eprintln!("正在检查，大约需要 10 秒…");
+    let checks = diagnose::run(&engine, &all).await;
+    print!("{}", diagnose::report(env!("CARGO_PKG_VERSION"), &checks));
+    for c in &checks {
+        if let Some(advice) = &c.advice {
+            println!("  建议（{}）：{advice}", c.name);
         }
-        println!("命令目录：{}", home.join("bin").display());
     }
-    if env.is_supported() {
-        ExitCode::SUCCESS
-    } else {
+    if checks.iter().any(|c| c.level == diagnose::Level::Fail) {
         ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
@@ -238,6 +210,23 @@ async fn install(id: &str) -> ExitCode {
         }
         Err(e) => {
             eprintln!("✗ 安装 {} 失败：{e}", r.name);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn open(id: &str) -> ExitCode {
+    let (engine, r) = match (engine(), find(id)) {
+        (Ok(e), Ok(r)) => (e, r),
+        (Err(c), _) | (_, Err(c)) => return c,
+    };
+    match engine.open(&r).await {
+        Ok(()) => {
+            println!("✓ 已打开 {}", r.name);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("✗ {}：{e}", r.name);
             ExitCode::FAILURE
         }
     }

@@ -1,0 +1,136 @@
+// 模拟后端：`pnpm dev` 后直接用浏览器打开即可看界面，也用于前端测试。
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { Channel } from "@tauri-apps/api/core";
+import type { Check, EngineEvent, ErrorInfo, Tool } from "./api";
+
+const MB = 1024 * 1024;
+
+const tool = (t: Partial<Tool> & Pick<Tool, "id" | "name" | "category" | "description">): Tool => ({
+  homepage: "https://example.com",
+  notes: null,
+  command: null,
+  status: { state: "not-installed" },
+  managed: false,
+  ...t,
+});
+
+const OVERSEAS = "需当地网络与服务可用";
+
+export const TOOLS: Tool[] = [
+  tool({ id: "chatgpt", name: "ChatGPT", category: "chat", notes: OVERSEAS, description: "OpenAI 推出的 AI 助手，可以聊天、写作、分析文件" }),
+  tool({ id: "claude-code", name: "Claude Code", category: "coding", notes: OVERSEAS, command: "claude", description: "Anthropic 推出的命令行编程助手，在终端里帮你写代码" }),
+  tool({ id: "codex", name: "Codex CLI", category: "coding", notes: OVERSEAS, command: "codex", description: "OpenAI 推出的命令行编程助手" }),
+  tool({ id: "doubao", name: "豆包", category: "chat", description: "字节跳动推出的 AI 助手，可以聊天、写作、翻译、总结网页" }),
+  tool({ id: "kimi", name: "Kimi", category: "chat", managed: true, status: { state: "installed", version: "3.2.35" }, description: "月之暗面推出的 AI 助手，擅长阅读长文档、搜索和写作" }),
+  tool({ id: "trae-cn", name: "TRAE CN", category: "coding", status: { state: "installed", version: "3.4.42" }, description: "字节跳动推出的 AI 编程工具（国内版），用对话就能写代码、做应用" }),
+  tool({ id: "workbuddy", name: "WorkBuddy", category: "office", description: "腾讯推出的办公智能体，能处理文档、表格和日常办公任务" }),
+];
+
+const CHECKS: Check[] = [
+  { name: "系统", level: "ok", detail: "Windows 10.0.26100，x64", advice: null },
+  { name: "磁盘空间", level: "warn", detail: "剩余 3.2 GB", advice: "清理一些不用的文件再安装，较大的应用需要 3 GB 左右" },
+  { name: "国内镜像", level: "ok", detail: "可以连接", advice: null },
+  { name: "官方下载服务器", level: "warn", detail: "ChatGPT 连接不上（persistent.oaistatic.com）", advice: "这些工具暂时不能安装，其他工具不受影响。请稍后重试，或换一个网络" },
+  { name: "Node.js", level: "info", detail: "未安装，需要时会自动安装", advice: null },
+  { name: "安装记录", level: "ok", detail: "通过 AIDock 安装了 1 个工具", advice: null },
+];
+
+export interface Mock {
+  calls: string[];
+  /** 下一次安装会返回的错误 */
+  failWith: ErrorInfo | null;
+  planError: ErrorInfo | null;
+  freeSpace: number;
+}
+
+/** `tick` 是每一步的间隔；测试里设得很小。 */
+export function setup(tick = 120): Mock {
+  const tools = structuredClone(TOOLS);
+  const mock: Mock = { calls: [], failWith: null, planError: null, freeSpace: 86_000 * MB };
+  let cancelled = false;
+  let storage = { cache: 312 * MB, runtime: 118 * MB, runtime_in_use: false };
+  const wait = (ms = tick) => new Promise((r) => setTimeout(r, ms));
+  const find = (id: string) => tools.find((t) => t.id === id)!;
+
+  async function install(id: string, on: (e: EngineEvent) => void) {
+    const t = find(id);
+    cancelled = false;
+    on({ kind: "step", step: "check-dependencies" });
+    await wait();
+    if (mock.failWith) {
+      const e = mock.failWith;
+      mock.failWith = null;
+      throw e;
+    }
+    if (t.status.state !== "installed") {
+      if (t.command) {
+        on({ kind: "step", step: "prepare-node" });
+        await wait();
+        on({ kind: "step", step: "install-package" });
+        await wait(tick * 5);
+      } else {
+        on({ kind: "step", step: "download" });
+        const total = 918 * MB;
+        for (let i = 0; i <= 100; i++) {
+          if (cancelled) throw { kind: "cancelled", message: "已取消", detail: null };
+          on({ kind: "download", what: t.name, downloaded: (total * i) / 100, total });
+          await wait();
+        }
+        on({ kind: "step", step: "verify" });
+        await wait(tick * 5);
+        on({ kind: "step", step: "install-app" });
+        await wait(tick * 5);
+      }
+      t.status = { state: "installed", version: "2.41.16" };
+      t.managed = true;
+    }
+    on({ kind: "step", step: "configure" });
+    return { version: "2.41.16", commands: t.command ? [t.command] : [], path_changed: false };
+  }
+
+  mockIPC(
+    async (cmd, payload) => {
+      mock.calls.push(cmd);
+      const args = (payload ?? {}) as { id: string; onEvent: Channel<EngineEvent> };
+      switch (cmd) {
+        case "environment":
+          return { appVersion: "0.1.0", osName: "Windows", osVersion: "10.0.26100", platform: "windows", arch: "x64" };
+        case "cli_status":
+          return { installed: false, bundled: true };
+        case "install_cli":
+          return "aidock";
+        case "check_update":
+          return null;
+        case "list_tools":
+          return structuredClone(tools);
+        case "plan":
+          await wait();
+          if (mock.planError) throw mock.planError;
+          return { version: "2.41.16", size: 918 * MB, need: 3213 * MB, free: mock.freeSpace };
+        case "install":
+          return install(args.id, (e) => args.onEvent.onmessage(e));
+        case "uninstall": {
+          args.onEvent.onmessage({ kind: "step", step: "remove-package" });
+          await wait(tick * 5);
+          const t = find(args.id);
+          t.status = { state: "not-installed" };
+          t.managed = false;
+          return null;
+        }
+        case "cancel":
+          return (cancelled = true);
+        case "diagnose":
+          await wait(tick * 5);
+          return { checks: CHECKS, report: "诊断报告" };
+        case "storage":
+          return storage;
+        case "cleanup":
+          return (storage = { cache: 0, runtime: 0, runtime_in_use: false });
+        default:
+          return null;
+      }
+    },
+    { shouldMockEvents: true },
+  );
+  return mock;
+}

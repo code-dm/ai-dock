@@ -99,6 +99,23 @@ impl Downloader {
         None
     }
 
+    /// 查询文件大小（字节）。只取 1 个字节，从 `Content-Range` 里读总大小。
+    pub async fn size(&self, url: &str) -> Option<u64> {
+        let req = self.client.get(url).header(RANGE, "bytes=0-0");
+        let r = tokio::time::timeout(Duration::from_secs(20), req.send())
+            .await
+            .ok()?
+            .ok()?;
+        match r.status() {
+            StatusCode::PARTIAL_CONTENT => {
+                let range = r.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+                range.rsplit('/').next()?.trim().parse().ok()
+            }
+            StatusCode::OK => r.content_length(),
+            _ => None,
+        }
+    }
+
     /// 读取厂商版本接口返回的 JSON。
     pub async fn json(&self, url: &str) -> Result<serde_json::Value, DownloadError> {
         const MAX: usize = 4 * 1024 * 1024;

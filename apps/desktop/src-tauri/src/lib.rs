@@ -1,7 +1,11 @@
+mod tools;
+
 use aidock_core::env::Environment;
 use aidock_core::paths;
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+
+use tools::Tools;
 
 /// 前端 `src/api.ts` 中 `EnvironmentInfo` 的来源。
 #[derive(Serialize)]
@@ -90,6 +94,10 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     if !updater_enabled(&app) {
         return Err("当前版本未启用自动更新".into());
     }
+    // 更新完会重启 AIDock，不能打断正在进行的安装
+    if app.state::<Tools>().busy() {
+        return Err("正在安装或卸载工具，请等它完成后再更新".into());
+    }
     let update = app
         .updater()
         .map_err(|e| e.to_string())?
@@ -105,8 +113,23 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     app.restart()
 }
 
+/// 用户确认后退出（安装过程中点关闭按钮时，窗口不会直接关闭）。
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
+}
+
 pub fn run() {
     tauri::Builder::default()
+        .manage(Tools::new())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.state::<Tools>().busy()
+            {
+                api.prevent_close();
+                let _ = window.emit("close-requested", ());
+            }
+        })
         .setup(|app| {
             if updater_enabled(app.handle()) {
                 app.handle()
@@ -119,7 +142,18 @@ pub fn run() {
             cli_status,
             install_cli,
             check_update,
-            install_update
+            install_update,
+            quit,
+            tools::list_tools,
+            tools::plan,
+            tools::install,
+            tools::uninstall,
+            tools::cancel,
+            tools::open_tool,
+            tools::open_homepage,
+            tools::diagnose,
+            tools::storage,
+            tools::cleanup
         ])
         .run(tauri::generate_context!())
         .expect("启动 AIDock 失败");

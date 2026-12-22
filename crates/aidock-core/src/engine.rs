@@ -2,14 +2,17 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use aidock_types::{Dependency, Method, Platform, PlatformRecipe, Recipe, Source};
 use serde::Serialize;
 
 use crate::detect::{self, Status};
+use crate::disk;
 use crate::download::{DownloadError, Downloader};
 use crate::env::Environment;
 use crate::git::{self, GitError};
+use crate::launch::{self, LaunchError};
 use crate::macapp::{self, MacAppError};
 use crate::msix::{self, MsixError};
 use crate::npm::{self, NpmError};
@@ -76,6 +79,13 @@ pub enum EngineError {
     MethodNotYet(&'static str),
     #[error("另一个安装或卸载正在进行，请等它完成后再试")]
     Busy,
+    #[error("已取消。下次安装会接着上次的进度下载")]
+    Cancelled,
+    #[error("磁盘空间不够：安装 {name} 大约需要 {}，现在只剩 {}。请清理一些文件后重试",
+        disk::human_size(*need), disk::human_size(*free))]
+    NoSpace { name: String, need: u64, free: u64 },
+    #[error("{0}")]
+    Launch(#[from] LaunchError),
     #[error("{0} 不是通过 AIDock 安装的，无法自动卸载")]
     NotManaged(String),
     #[error("{0}")]
@@ -100,6 +110,89 @@ pub enum EngineError {
     Download(#[from] DownloadError),
     #[error("{0}")]
     Io(#[from] io::Error),
+}
+
+/// 错误分类，界面据此给出对应的操作建议。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ErrorKind {
+    Cancelled,
+    /// 应用正在运行，退出后重试即可。
+    Running,
+    Network,
+    Space,
+    /// 另一个安装正在进行。
+    Busy,
+    Other,
+}
+
+impl EngineError {
+    pub fn kind(&self) -> ErrorKind {
+        use EngineError as E;
+        match self {
+            E::Cancelled | E::WinApp(WinAppError::Cancelled) => ErrorKind::Cancelled,
+            E::WinApp(WinAppError::Running(_)) | E::MacApp(MacAppError::Running(_)) => {
+                ErrorKind::Running
+            }
+            E::Download(DownloadError::AllFailed(_) | DownloadError::VersionApi(_))
+            | E::Runtime(RuntimeError::Download(_)) => ErrorKind::Network,
+            E::NoSpace { .. } => ErrorKind::Space,
+            E::Busy | E::WinApp(WinAppError::InstallerBusy) => ErrorKind::Busy,
+            _ => ErrorKind::Other,
+        }
+    }
+}
+
+/// 从另一个任务里取消安装。只在检查和下载阶段有效：安装已经开始后中断，可能留下装了一半的应用。
+#[derive(Debug, Default)]
+pub struct Cancel {
+    asked: tokio::sync::Notify,
+    safe: AtomicBool,
+}
+
+impl Cancel {
+    /// 请求取消。返回 `false` 表示现在不能取消，请求被忽略。
+    pub fn request(&self) -> bool {
+        let safe = self.safe.load(Ordering::SeqCst);
+        if safe {
+            self.asked.notify_one();
+        }
+        safe
+    }
+
+    fn observe(&self, ev: &Event) {
+        let safe = match ev {
+            Event::Step { step } => matches!(step, Step::CheckDependencies | Step::Download),
+            // 下完最后一个字节后就开始解压或安装；不知道总大小时无法判断，按不能取消处理
+            Event::Download {
+                downloaded, total, ..
+            } => total.is_some_and(|t| *downloaded < t),
+            Event::Warning { .. } => return,
+        };
+        self.safe.store(safe, Ordering::SeqCst);
+    }
+}
+
+/// 安装前展示给用户的信息。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Plan {
+    pub version: Option<String>,
+    /// 需要下载的大小（字节）；命令行工具由 npm 下载，事先不知道。
+    pub size: Option<u64>,
+    /// 大约需要的磁盘空间。
+    pub need: Option<u64>,
+    pub free: Option<u64>,
+}
+
+/// AIDock 自己占用、可以清理的空间。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Storage {
+    /// 下载缓存，包括没下完的安装包。
+    pub cache: u64,
+    /// 自带的 Node.js 和 Git。
+    pub runtime: u64,
+    /// 还有命令行工具在用，不能清理运行环境。
+    pub runtime_in_use: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -164,15 +257,92 @@ impl Engine {
         }
     }
 
-    pub async fn install(&self, r: &Recipe, on: EventFn<'_>) -> Result<Installed, EngineError> {
-        let (platform, pr) = self
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        self.dl.client()
+    }
+
+    /// 同时检测多个工具的状态，顺序与 `recipes` 一致。
+    pub async fn statuses(&self, recipes: &[Recipe]) -> Vec<ToolStatus> {
+        futures_util::future::join_all(recipes.iter().map(|r| self.status(r))).await
+    }
+
+    /// 是否由 AIDock 安装（只有这样的工具才能由 AIDock 更新和卸载）。
+    pub fn managed(&self, r: &Recipe) -> bool {
+        State::load(&self.home).is_ok_and(|s| s.tools.contains_key(&r.id))
+    }
+
+    /// 打开已安装的工具；命令行工具会在新的终端窗口里运行。
+    pub async fn open(&self, r: &Recipe) -> Result<(), EngineError> {
+        let (_, pr) = self
             .platform_recipe(r)
             .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
-        let _lock = InstallLock::acquire(&self.home)?.ok_or(EngineError::Busy)?;
+        Ok(launch::open(&pr.detect, &self.home).await?)
+    }
 
-        on(Event::Step {
-            step: Step::CheckDependencies,
-        });
+    /// 查询安装前需要告诉用户的信息；系统版本太低时直接返回错误。
+    pub async fn plan(&self, r: &Recipe) -> Result<Plan, EngineError> {
+        let (_, pr) = self
+            .platform_recipe(r)
+            .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
+        self.check_os(r, pr)?;
+        let (url, version) = match &pr.source {
+            Source::Npm { .. } => (None, None),
+            Source::MsStore {
+                fallback_direct, ..
+            } => {
+                let url = fallback_direct.as_ref().zip(self.env.host_arch);
+                (url.map(|(u, a)| crate::env::expand_url(u, a)), None)
+            }
+            _ => {
+                let pkg = self.resolve(r, pr).await?;
+                (Some(pkg.url), pkg.version)
+            }
+        };
+        let size = match &url {
+            Some(u) => self.dl.size(u).await,
+            None => None,
+        };
+        Ok(Plan {
+            version,
+            size,
+            need: size.map(disk::space_needed),
+            free: disk::free_space(&self.home).ok(),
+        })
+    }
+
+    fn runtime_in_use(&self) -> bool {
+        // 记录读不出来时也当作在用，宁可少清理
+        State::load(&self.home).map_or(true, |s| {
+            s.tools.values().any(|t| matches!(t, ToolState::Npm { .. }))
+        })
+    }
+
+    /// 统计 AIDock 自己占用的空间。会遍历目录，请在后台线程调用。
+    pub fn storage(&self) -> Storage {
+        Storage {
+            cache: disk::dir_size(&self.home.join("cache")),
+            runtime: disk::dir_size(&self.home.join("runtime")),
+            runtime_in_use: self.runtime_in_use(),
+        }
+    }
+
+    /// 清理下载缓存，以及没有工具在用的运行环境。返回清理后的占用情况。
+    pub fn cleanup(&self) -> Result<Storage, EngineError> {
+        let _lock = InstallLock::acquire(&self.home)?.ok_or(EngineError::Busy)?;
+        let mut dirs = vec!["cache"];
+        if !self.runtime_in_use() {
+            dirs.push("runtime");
+        }
+        for dir in dirs {
+            match std::fs::remove_dir_all(self.home.join(dir)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(self.storage())
+    }
+
+    fn check_os(&self, r: &Recipe, pr: &PlatformRecipe) -> Result<(), EngineError> {
         let x64 = self.env.host_arch == Some(crate::env::Arch::X64);
         let min_os = pr.x64_min_os.as_ref().filter(|_| x64);
         if let Some(need) = min_os.or(pr.min_os.as_ref())
@@ -188,6 +358,50 @@ impl Engine {
                 have: self.env.os_version.clone(),
             });
         }
+        Ok(())
+    }
+
+    /// 和 [`Engine::install`] 相同，但可以通过 `cancel` 取消。
+    ///
+    /// 取消就是不再继续执行安装流程，没下完的文件会留着，下次接着下载。
+    pub async fn install_cancellable(
+        &self,
+        r: &Recipe,
+        on: EventFn<'_>,
+        cancel: &Cancel,
+    ) -> Result<Installed, EngineError> {
+        let observed = |ev: Event| {
+            cancel.observe(&ev);
+            on(ev);
+        };
+        let mut job = std::pin::pin!(self.install(r, &observed));
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel.asked.notified() => {
+                    // 请求之后可能已经进入安装阶段。两个分支在同一个任务里轮流执行，这里的判断不会过时
+                    if cancel.safe.load(Ordering::SeqCst) {
+                        return Err(EngineError::Cancelled);
+                    }
+                }
+                r = &mut job => {
+                    cancel.safe.store(false, Ordering::SeqCst);
+                    return r;
+                }
+            }
+        }
+    }
+
+    pub async fn install(&self, r: &Recipe, on: EventFn<'_>) -> Result<Installed, EngineError> {
+        let (platform, pr) = self
+            .platform_recipe(r)
+            .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
+        let _lock = InstallLock::acquire(&self.home)?.ok_or(EngineError::Busy)?;
+
+        on(Event::Step {
+            step: Step::CheckDependencies,
+        });
+        self.check_os(r, pr)?;
         if platform == Platform::Windows
             && pr.depends.contains(&Dependency::Git)
             && !has_git()
@@ -458,6 +672,7 @@ impl Engine {
         on(Event::Step {
             step: Step::Download,
         });
+        self.check_space(r, &pkg.url, file).await?;
         let _ = std::fs::remove_file(&tag_file);
         let progress = |downloaded, total| {
             on(Event::Download {
@@ -472,6 +687,25 @@ impl Engine {
             .await?;
         if let Some(t) = etag {
             std::fs::write(&tag_file, t)?;
+        }
+        Ok(())
+    }
+
+    /// 下载前检查磁盘空间。查不到大小或剩余空间时不拦截。
+    async fn check_space(&self, r: &Recipe, url: &str, file: &Path) -> Result<(), EngineError> {
+        let (Some(size), Ok(free)) = (self.dl.size(url).await, disk::free_space(&self.home)) else {
+            return Ok(());
+        };
+        let mut part = file.as_os_str().to_owned();
+        part.push(".part");
+        let have = std::fs::metadata(part).map_or(0, |m| m.len());
+        let need = disk::space_needed(size).saturating_sub(have);
+        if free < need {
+            return Err(EngineError::NoSpace {
+                name: r.name.clone(),
+                need,
+                free,
+            });
         }
         Ok(())
     }
@@ -927,6 +1161,127 @@ mod tests {
             e.install(&recipe("chatgpt"), &no_download).await,
             Err(EngineError::OsTooOld { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn downloads_can_be_cancelled_and_resumed() {
+        use crate::download::test_server::{Route, start};
+        let body: &'static [u8] = vec![7u8; 4 << 20].leak();
+        let server = start([("/f", Route::ok(body))].into());
+        let home = tempfile::tempdir().unwrap();
+        let e = engine(home.path(), Some(Platform::Macos));
+        let mut r = recipe("chatgpt");
+        r.platforms.macos.as_mut().unwrap().source = Source::Direct {
+            url: format!("{}/f", server.base),
+            x64_url: None,
+        };
+        let cancel = Cancel::default();
+        assert!(!cancel.request(), "还没开始时不能取消");
+        let on = |ev: Event| {
+            if let Event::Download {
+                downloaded, total, ..
+            } = ev
+                && downloaded > 0
+                && Some(downloaded) < total
+            {
+                assert!(cancel.request());
+            }
+        };
+        let result = e.install_cancellable(&r, &on, &cancel).await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Cancelled);
+        let part = home.path().join("cache/chatgpt-x64.dmg.part");
+        assert!(part.metadata().unwrap().len() < body.len() as u64);
+        // 锁已释放，可以重新安装
+        assert!(InstallLock::acquire(home.path()).unwrap().is_some());
+    }
+
+    /// 桌面应用在多线程运行时里执行这些操作，要求 Future 能跨线程。能编译就算通过。
+    #[test]
+    fn futures_are_send() {
+        fn check<T: Send>(_: T) {}
+        let home = tempfile::tempdir().unwrap();
+        let e = engine(home.path(), None);
+        let (r, c) = (recipe("codex"), Cancel::default());
+        check(e.install_cancellable(&r, &|_| {}, &c));
+        check(e.uninstall(&r, &|_| {}));
+        check(e.plan(&r));
+        check(e.open(&r));
+        check(e.statuses(std::slice::from_ref(&r)));
+        check(crate::doctor::run(&e, std::slice::from_ref(&r)));
+    }
+
+    #[test]
+    fn cancelling_is_ignored_once_installing() {
+        let c = Cancel::default();
+        let dl = |downloaded, total| Event::Download {
+            what: String::new(),
+            downloaded,
+            total,
+        };
+        let step = |step| Event::Step { step };
+        for (ev, safe) in [
+            (step(Step::CheckDependencies), true),
+            (step(Step::PrepareNode), false),
+            (dl(1, Some(2)), true),
+            (dl(2, Some(2)), false),
+            (dl(1, None), false),
+            (step(Step::Download), true),
+            (step(Step::Verify), false),
+            (step(Step::InstallApp), false),
+        ] {
+            c.observe(&ev);
+            assert_eq!(c.request(), safe, "{ev:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_reports_size() {
+        use crate::download::test_server::{Route, start};
+        let server = start([("/f", Route::ok(b"12345"))].into());
+        let home = tempfile::tempdir().unwrap();
+        let mut e = engine(home.path(), Some(Platform::Macos));
+        let mut r = recipe("chatgpt");
+        r.platforms.macos.as_mut().unwrap().source = Source::Direct {
+            url: format!("{}/f", server.base),
+            x64_url: None,
+        };
+        let plan = e.plan(&r).await.unwrap();
+        assert_eq!(plan.size, Some(5));
+        assert!(plan.free.unwrap() > plan.need.unwrap());
+        e.env.os_version = "12.0".into();
+        assert!(matches!(
+            e.plan(&r).await,
+            Err(EngineError::OsTooOld { .. })
+        ));
+        // 命令行工具由 npm 下载，不需要联网查询
+        e.env.os_version = "14.0".into();
+        assert_eq!(e.plan(&recipe("codex")).await.unwrap().size, None);
+    }
+
+    #[test]
+    fn cleanup_keeps_runtimes_in_use() {
+        let home = tempfile::tempdir().unwrap();
+        let e = engine(home.path(), Some(Platform::Macos));
+        for dir in ["cache", "runtime/node", "bin"] {
+            std::fs::create_dir_all(home.path().join(dir)).unwrap();
+            std::fs::write(home.path().join(dir).join("x"), [0; 10]).unwrap();
+        }
+        let tool = ToolState::Npm {
+            package: "p".into(),
+            version: "1".into(),
+            commands: vec![],
+            installed_at: 0,
+        };
+        e.record(&recipe("codex"), tool).unwrap();
+        assert!(e.managed(&recipe("codex")) && !e.managed(&recipe("kimi")));
+        let after = e.cleanup().unwrap();
+        assert_eq!(
+            (after.cache, after.runtime, after.runtime_in_use),
+            (0, 10, true)
+        );
+        std::fs::remove_file(home.path().join("state.json")).unwrap();
+        assert_eq!(e.cleanup().unwrap(), Storage::default());
+        assert!(home.path().join("bin/x").exists(), "命令目录不能动");
     }
 
     #[tokio::test]

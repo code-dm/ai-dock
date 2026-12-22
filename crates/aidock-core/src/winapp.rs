@@ -59,7 +59,7 @@ pub struct Entry {
 
 impl Entry {
     /// 应用所在目录：优先用登记的安装目录，否则取卸载程序所在的目录。
-    fn dir(&self) -> Option<PathBuf> {
+    pub fn dir(&self) -> Option<PathBuf> {
         if let Some(l) = &self.location {
             return Some(PathBuf::from(l.trim_matches('"')));
         }

@@ -1,0 +1,138 @@
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import App from "./App";
+import { formatEta, formatSize } from "./format";
+import { setup, type Mock } from "./mock";
+
+let mock: Mock;
+beforeEach(() => {
+  mock = setup(2);
+  render(<App />);
+});
+afterEach(async () => {
+  cleanup();
+  // 事件监听是异步注销的，等它完成再清除模拟后端
+  await new Promise((r) => setTimeout(r));
+  clearMocks();
+});
+
+const card = (name: string) => screen.findByRole("article", { name });
+const click = (el: HTMLElement, name: string | RegExp) =>
+  fireEvent.click(within(el).getByRole("button", { name }));
+async function confirmInstall(name: string) {
+  click(await card(name), "安装");
+  click(await screen.findByRole("dialog", { name: `安装 ${name}` }), "开始安装");
+}
+const count = (cmd: string) => mock.calls.filter((c) => c === cmd).length;
+
+test("安装：确认大小后开始，完成后变为可打开", async () => {
+  const doubao = await card("豆包");
+  click(doubao, "安装");
+  const dialog = screen.getByRole("dialog", { name: "安装 豆包" });
+  await within(dialog).findByText("918 MB");
+  expect(count("install")).toBe(0);
+  click(dialog, "开始安装");
+  await within(doubao).findByText(/正在下载/);
+  await within(doubao).findByText(/安装好了/);
+  within(doubao).getByText("已安装 2.41.16");
+  click(doubao, "打开");
+  await waitFor(() => expect(count("open_tool")).toBe(1));
+});
+
+test("同时点两个会排队，排队的可以取消", async () => {
+  await confirmInstall("豆包");
+  await confirmInstall("WorkBuddy");
+  const wb = await card("WorkBuddy");
+  within(wb).getByText(/排队中/);
+  click(wb, "取消");
+  expect(within(wb).queryByText(/排队中/)).toBeNull();
+  await within(await card("豆包")).findByText(/安装好了/);
+  expect(count("install")).toBe(1);
+});
+
+test("下载中可以取消，取消后不显示错误", async () => {
+  await confirmInstall("豆包");
+  const doubao = await card("豆包");
+  fireEvent.click(await within(doubao).findByRole("button", { name: "取消" }));
+  await within(doubao).findByRole("button", { name: "安装" });
+  expect(count("cancel")).toBe(1);
+  expect(within(doubao).queryByRole("alert")).toBeNull();
+});
+
+test("安装失败时显示原因和细节，可以重试", async () => {
+  mock.failWith = { kind: "network", message: "下载失败，已尝试所有地址", detail: "连接超时" };
+  await confirmInstall("豆包");
+  const doubao = await card("豆包");
+  await within(doubao).findByText("下载失败，已尝试所有地址");
+  within(doubao).getByText("连接超时");
+  within(doubao).getByText(/请检查网络/);
+  click(doubao, "重试");
+  await within(doubao).findByText(/安装好了/);
+});
+
+test("空间不够或系统太旧时不能开始安装", async () => {
+  mock.freeSpace = 1024 * 1024 * 1024;
+  click(await card("豆包"), "安装");
+  let dialog = screen.getByRole("dialog");
+  await within(dialog).findByText(/磁盘空间不够/);
+  expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "开始安装" }).disabled).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  mock.planError = { kind: "other", message: "需要系统版本 14.0 或更高", detail: null };
+  click(await card("ChatGPT"), "安装");
+  dialog = screen.getByRole("dialog");
+  await within(dialog).findByText(/需要系统版本/);
+  expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "开始安装" }).disabled).toBe(true);
+});
+
+test("只有 AIDock 装的工具可以卸载，卸载前要确认", async () => {
+  const trae = await card("TRAE CN");
+  click(trae, "TRAE CN的更多操作");
+  expect(within(trae).queryByRole("menuitem", { name: "卸载" })).toBeNull();
+
+  const kimi = await card("Kimi");
+  click(kimi, "Kimi的更多操作");
+  fireEvent.click(within(kimi).getByRole("menuitem", { name: "卸载" }));
+  expect(count("uninstall")).toBe(0);
+  click(screen.getByRole("dialog", { name: "卸载 Kimi？" }), "卸载");
+  await within(kimi).findByText("已卸载");
+  within(kimi).getByRole("button", { name: "安装" });
+});
+
+test("切换页面不影响正在进行的安装，安装中不能清理", async () => {
+  await confirmInstall("豆包");
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  const clean = await screen.findByRole<HTMLButtonElement>("button", { name: /清理/ });
+  expect(clean.disabled).toBe(true);
+  await waitFor(() => expect(clean.disabled).toBe(false), { timeout: 3000 });
+  fireEvent.click(clean);
+  await screen.findByText("清理完成");
+  fireEvent.click(screen.getByRole("button", { name: "工具" }));
+  await within(await card("豆包")).findByText(/安装好了/);
+});
+
+test("诊断页列出问题和建议", async () => {
+  fireEvent.click(await screen.findByRole("button", { name: "诊断" }));
+  await screen.findByText("发现 2 个需要注意的地方");
+  screen.getByText(/ChatGPT 连接不上/);
+});
+
+test("安装过程中关闭窗口会先确认", async () => {
+  await card("豆包");
+  await emit("close-requested");
+  const dialog = await screen.findByRole("dialog", { name: /确定要退出吗/ });
+  click(dialog, "仍然退出");
+  await waitFor(() => expect(count("quit")).toBe(1));
+});
+
+test("大小和剩余时间的写法", () => {
+  expect(formatSize(5.25 * 1024 * 1024)).toBe("5.3 MB");
+  expect(formatSize(918 * 1024 * 1024)).toBe("918 MB");
+  expect(formatSize(3213 * 1024 * 1024)).toBe("3.1 GB");
+  expect(formatEta(5)).toBe("马上就好");
+  expect(formatEta(42)).toBe("约 50 秒");
+  expect(formatEta(61)).toBe("约 2 分钟");
+});

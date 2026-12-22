@@ -20,13 +20,18 @@ for id in "$@"; do
   "$aidock" install "$id" 2>&1 | tee "$log"
   if grep -q 下载安装包 "$log"; then fail "$id：已是最新版却重新下载"; fi
 
-  if ! "$aidock" uninstall "$id" 2>&1 | tee "$log"; then
-    # 有的应用（WorkBuddy）装完会自动启动：应当提示先退出，退出后能卸载
-    grep -q 正在运行 "$log" || fail "$id：卸载失败"
-    [ "${RUNNER_OS:-}" = Windows ] || fail "$id：不应在运行"
+  # 打开后应用在运行：卸载应当提示先退出，退出后能卸载
+  "$aidock" open "$id"
+  sleep 12
+  if "$aidock" uninstall "$id" >"$log" 2>&1; then fail "$id：没有启动，或运行时仍被卸载"; fi
+  cat "$log"
+  grep -q 正在运行 "$log" || fail "$id：运行时卸载，提示不对"
+  if [ "${RUNNER_OS:-}" = Windows ]; then
     pwsh -NoProfile -File scripts/ci/stop-apps.ps1
-    "$aidock" uninstall "$id"
+  else
+    for _ in $(seq 10); do pkill -9 -f '^/Applications/[^/]*\.app/Contents/' || true; sleep 1; done
   fi
+  "$aidock" uninstall "$id"
   listed "$id" 未安装
   # 卸载程序会先删安装记录、再在后台删文件，AIDock 应当等文件删完才返回
   if [ "$id" = doubao ] && [ "${RUNNER_OS:-}" = Windows ]; then
