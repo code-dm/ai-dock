@@ -1,6 +1,6 @@
 name: CI
 
-# 私有仓库的 CI 按分钟计费，macOS 机器的倍率远高于 Linux 和 Windows，所以：
+# macOS 的机器少，经常排不到，所以：
 # - 推送和 PR：只跑 Linux 和 Windows；只改文档时不跑
 # - 手动触发：默认全平台，加 -f scope=windows 只测 Windows（两者都测全部桌面应用）。改了 macOS 相关代码后、发版前都要跑一次：gh workflow run ci.yml
 on:

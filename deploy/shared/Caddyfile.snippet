@@ -1,6 +1,7 @@
-# AIDock（/opt/aidock）：证书由 Caddy 自动申请，请求转发给 aidock-web 容器。
+# 把 example.com 换成自己的域名，加到已有的 Caddyfile 末尾。
+# AIDock：证书由 Caddy 自动申请，请求转发给 aidock-web 容器。
 # 不写访问日志：AIDock 承诺安装统计不记录 IP。
-d.d-shu.cc, get.d.d-shu.cc, dl.d.d-shu.cc, api.d.d-shu.cc, admin.d.d-shu.cc {
+example.com, get.example.com, dl.example.com, api.example.com, admin.example.com {
 	reverse_proxy aidock-web:80 {
 		# 用连接的真实来源 IP 覆盖客户端自带的值
 		header_up X-Real-IP {remote_host}

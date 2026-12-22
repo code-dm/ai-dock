@@ -60,9 +60,9 @@ jobs:
       - name: 临时证书
         working-directory: dist
         run: |
-          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=AIDock CI" -keyout ca.key -out ca.crt
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=AIDock CI" -addext keyUsage=critical,keyCertSign,cRLSign -keyout ca.key -out ca.crt
           openssl req -newkey rsa:2048 -nodes -subj "/CN=aidock.test" -keyout server.key -out server.csr
-          printf 'subjectAltName=DNS:get.aidock.test,DNS:dl.aidock.test\nextendedKeyUsage=serverAuth\n' > ext
+          printf 'subjectAltName=DNS:get.aidock.test,DNS:dl.aidock.test\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > ext
           openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out server.crt
           rm ca.key server.csr ext
       - uses: actions/upload-artifact@v4
