@@ -1,10 +1,13 @@
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import App from "./App";
 import { formatEta, formatSize } from "./format";
 import { setup, type Mock } from "./mock";
+
+// Windows 的定时器最短约 16 毫秒，模拟下载要一两秒，默认的 1 秒等待不够
+configure({ asyncUtilTimeout: 8000 });
 
 let mock: Mock;
 beforeEach(() => {
@@ -107,7 +110,7 @@ test("切换页面不影响正在进行的安装，安装中不能清理", async
   fireEvent.click(screen.getByRole("button", { name: "设置" }));
   const clean = await screen.findByRole<HTMLButtonElement>("button", { name: /清理/ });
   expect(clean.disabled).toBe(true);
-  await waitFor(() => expect(clean.disabled).toBe(false), { timeout: 3000 });
+  await waitFor(() => expect(clean.disabled).toBe(false));
   fireEvent.click(clean);
   await screen.findByText("清理完成");
   fireEvent.click(screen.getByRole("button", { name: "工具" }));
