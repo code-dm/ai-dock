@@ -1,6 +1,6 @@
 //! AIDock 安装引擎。
 //!
-//! * 清单：解析与校验（[`recipe`]）、签名与验签（[`catalog`]）、内置清单（[`builtin`]）。
+//! * 清单：解析与校验（[`recipe`]）、签名与验签（[`catalog`]）、内置清单（[`builtin`]）、在线更新（[`online`]）。
 //! * 下载与解压：[`download`]（多镜像、断点续传、SHA-256）、[`archive`]。
 //! * 安装：[`engine`] 负责编排；[`runtime`] 管理私有 Node，[`git`] 管理私有 Git（Windows），[`npm`] 安装 npm 包并生成命令；
 //!   [`macapp`] 校验并安装 macOS 的 dmg / zip / pkg，[`msix`] 和 [`winapp`] 负责 Windows 的 MSIX 与 exe / msi。
@@ -23,6 +23,7 @@ pub mod launch;
 pub mod macapp;
 pub mod msix;
 pub mod npm;
+pub mod online;
 pub mod paths;
 pub mod powershell;
 pub mod recipe;

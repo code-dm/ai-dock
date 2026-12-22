@@ -261,6 +261,25 @@ impl Engine {
         self.dl.client()
     }
 
+    pub(crate) fn downloader(&self) -> &Downloader {
+        &self.dl
+    }
+
+    /// 按指定的平台和架构查询，而不是本机。只用于巡检，不能用来安装。
+    pub fn for_target(dl: Downloader, platform: Platform, arch: crate::env::Arch) -> Engine {
+        Engine {
+            dl,
+            env: Environment {
+                platform: Some(platform),
+                arch: Some(arch),
+                host_arch: Some(arch),
+                os_version: String::new(),
+                os_name: String::new(),
+            },
+            home: PathBuf::new(),
+        }
+    }
+
     /// 同时检测多个工具的状态，顺序与 `recipes` 一致。
     pub async fn statuses(&self, recipes: &[Recipe]) -> Vec<ToolStatus> {
         futures_util::future::join_all(recipes.iter().map(|r| self.status(r))).await
@@ -285,7 +304,28 @@ impl Engine {
             .platform_recipe(r)
             .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
         self.check_os(r, pr)?;
-        let (url, version) = match &pr.source {
+        let (url, version) = self.package_url(r).await?;
+        let size = match &url {
+            Some(u) => self.dl.size(u).await,
+            None => None,
+        };
+        Ok(Plan {
+            version,
+            size,
+            need: size.map(disk::space_needed),
+            free: disk::free_space(&self.home).ok(),
+        })
+    }
+
+    /// 安装包的下载地址和版本号。npm 工具没有安装包，返回空。
+    pub async fn package_url(
+        &self,
+        r: &Recipe,
+    ) -> Result<(Option<String>, Option<String>), EngineError> {
+        let (_, pr) = self
+            .platform_recipe(r)
+            .ok_or_else(|| EngineError::Unsupported(r.name.clone()))?;
+        Ok(match &pr.source {
             Source::Npm { .. } => (None, None),
             Source::MsStore {
                 fallback_direct, ..
@@ -297,16 +337,6 @@ impl Engine {
                 let pkg = self.resolve(r, pr).await?;
                 (Some(pkg.url), pkg.version)
             }
-        };
-        let size = match &url {
-            Some(u) => self.dl.size(u).await,
-            None => None,
-        };
-        Ok(Plan {
-            version,
-            size,
-            need: size.map(disk::space_needed),
-            free: disk::free_space(&self.home).ok(),
         })
     }
 
@@ -1112,11 +1142,11 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::env::Arch;
 
-    fn engine(home: &Path, platform: Option<Platform>) -> Engine {
+    pub(crate) fn engine(home: &Path, platform: Option<Platform>) -> Engine {
         Engine {
             dl: Downloader::insecure_for_tests(),
             env: Environment {

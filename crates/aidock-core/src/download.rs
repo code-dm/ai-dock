@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use reqwest::StatusCode;
-use reqwest::header::{CONTENT_RANGE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE};
+use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
@@ -41,6 +41,15 @@ pub struct Downloader {
     https_only: bool,
 }
 
+/// [`Downloader::probe`] 的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Probe {
+    /// 文件大小；服务器没有给出时为 `None`。
+    pub size: Option<u64>,
+    /// 返回的是网页而不是文件，多半是下载地址失效后跳到了别的页面。
+    pub html: bool,
+}
+
 /// 单次尝试的失败类型：可重试（网络中断、5xx）或换下一个地址（404、校验失败）。
 enum Failure {
     Retry(String),
@@ -57,19 +66,24 @@ struct PartMeta {
 
 impl Downloader {
     pub fn new() -> Result<Downloader, DownloadError> {
-        Self::build(true)
+        Self::build(true, concat!("AIDock/", env!("CARGO_PKG_VERSION")))
+    }
+
+    /// 指定 User-Agent，巡检用。
+    pub fn with_user_agent(agent: &str) -> Result<Downloader, DownloadError> {
+        Self::build(true, agent)
     }
 
     /// 测试用：允许 http（本地模拟服务器）。
     #[cfg(test)]
     pub(crate) fn insecure_for_tests() -> Downloader {
-        Self::build(false).unwrap()
+        Self::build(false, "test").unwrap()
     }
 
-    fn build(https_only: bool) -> Result<Downloader, DownloadError> {
+    fn build(https_only: bool, agent: &str) -> Result<Downloader, DownloadError> {
         ensure_crypto_provider();
         let client = reqwest::Client::builder()
-            .user_agent(concat!("AIDock/", env!("CARGO_PKG_VERSION")))
+            .user_agent(agent)
             .connect_timeout(Duration::from_secs(15))
             // 两次收到数据之间最多等待的时间；大文件整体耗时不受限制
             .read_timeout(Duration::from_secs(60))
@@ -99,39 +113,54 @@ impl Downloader {
         None
     }
 
-    /// 查询文件大小（字节）。只取 1 个字节，从 `Content-Range` 里读总大小。
+    /// 查询文件大小（字节）。
     pub async fn size(&self, url: &str) -> Option<u64> {
+        self.probe(url).await.ok()?.size
+    }
+
+    /// 检查下载地址能否访问。只取 1 个字节，从 `Content-Range` 里读总大小。
+    pub async fn probe(&self, url: &str) -> Result<Probe, String> {
         let req = self.client.get(url).header(RANGE, "bytes=0-0");
         let r = tokio::time::timeout(Duration::from_secs(20), req.send())
             .await
-            .ok()?
-            .ok()?;
-        match r.status() {
-            StatusCode::PARTIAL_CONTENT => {
-                let range = r.headers().get(CONTENT_RANGE)?.to_str().ok()?;
-                range.rsplit('/').next()?.trim().parse().ok()
-            }
+            .map_err(|_| "连接超时".to_string())?
+            .map_err(|e| describe(&e.without_url()))?;
+        let header = |name| r.headers().get(name).and_then(|v| v.to_str().ok());
+        let size = match r.status() {
+            StatusCode::PARTIAL_CONTENT => header(CONTENT_RANGE)
+                .and_then(|v| v.rsplit('/').next())
+                .and_then(|v| v.trim().parse().ok()),
             StatusCode::OK => r.content_length(),
-            _ => None,
+            s => return Err(format!("服务器返回 {s}")),
+        };
+        Ok(Probe {
+            size,
+            html: header(CONTENT_TYPE).is_some_and(|t| t.starts_with("text/html")),
+        })
+    }
+
+    /// 读取一个小文件，超过 `max` 字节时放弃。整体时限由调用方控制。
+    pub(crate) async fn small(&self, url: &str, max: usize) -> Result<Vec<u8>, String> {
+        let r = self.client.get(url).send().await;
+        let r = r
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|e| describe(&e.without_url()))?;
+        let mut body = Vec::new();
+        let mut stream = r.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            body.extend_from_slice(&chunk.map_err(|e| describe(&e.without_url()))?);
+            if body.len() > max {
+                return Err("内容过大".into());
+            }
         }
+        Ok(body)
     }
 
     /// 读取厂商版本接口返回的 JSON。
     pub async fn json(&self, url: &str) -> Result<serde_json::Value, DownloadError> {
         const MAX: usize = 4 * 1024 * 1024;
         let once = async || -> Result<serde_json::Value, String> {
-            let r = self.client.get(url).send().await;
-            let r = r
-                .and_then(reqwest::Response::error_for_status)
-                .map_err(|e| e.without_url().to_string())?;
-            let mut body = Vec::new();
-            let mut stream = r.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                body.extend_from_slice(&chunk.map_err(|e| e.without_url().to_string())?);
-                if body.len() > MAX {
-                    return Err("内容过大".into());
-                }
-            }
+            let body = self.small(url, MAX).await?;
             serde_json::from_slice(&body).map_err(|e| format!("不是有效的 JSON：{e}"))
         };
         let mut last = String::new();
