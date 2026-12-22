@@ -44,11 +44,12 @@ jobs:
           for side in OLD NEW; do
             rm -rf in; mkdir in
             for id in ${!side}; do gh run download "$id" -D in -p 'AIDock-测试版-*'; done
-            dmg=$(find in -name '*.dmg'); exe=$(find in -name '*-setup.exe')
-            v=$(basename "$dmg" | cut -d_ -f2)
-            [ "$v" = "$(basename "$exe" | cut -d_ -f2)" ] || { echo "::error::两个平台的版本不同：$dmg $exe"; exit 1; }
+            v=$(find in -name 'AIDock_*' -type f -printf '%f\n' | cut -d_ -f2 | sort -u)
+            [ "$(wc -w <<< "$v")" = 1 ] || { echo "::error::应当只有一个版本：$v"; exit 1; }
             out="dist/release/v$v"; mkdir "$out"
-            cp "$dmg" "$exe" "$out/"
+            find in -name 'AIDock_*' -type f -exec cp {} "$out/" \;
+            # 只测一个平台时，另一个平台的安装包用占位文件
+            for f in "AIDock_${v}_universal.dmg" "AIDock_${v}_x64-setup.exe"; do [ -e "$out/$f" ] || echo placeholder > "$out/$f"; done
             # 自动更新用的文件，这里用不到，只为走完真实的生成步骤
             for f in "AIDock_${v}_universal.app.tar.gz" "AIDock_${v}_universal.app.tar.gz.sig" "AIDock_${v}_x64-setup.exe.sig"; do echo test > "$out/$f"; done
             cargo xtask release-manifest --dir dist/release --version "$v" --base-url https://dl.aidock.test/aidock
