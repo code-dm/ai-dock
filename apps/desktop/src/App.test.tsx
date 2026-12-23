@@ -224,6 +224,27 @@ test("帮助页显示客服和交流群，过期的二维码不显示", async ()
   within(groups).getByText(/二维码加载失败/);
 });
 
+test("工具页顶部显示交流群和客服二维码，点一下放大", async () => {
+  await card("豆包");
+  fireEvent.click(await screen.findByRole("button", { name: /^交流群/ }));
+  const group = screen.getByRole("dialog", { name: "AIDock 交流一群" });
+  within(group).getByAltText("交流群二维码");
+  within(group).getByText("群号 10000");
+  click(group, "关闭");
+  fireEvent.click(screen.getByRole("button", { name: /^客服/ }));
+  within(screen.getByRole("dialog", { name: "联系客服" })).getByText("客服微信 example-wechat");
+  click(screen.getByRole("dialog"), "关闭");
+
+  // 后台改了配置：群二维码过期、客服没有二维码时都不显示
+  mock.contact = {
+    support: { wechat: "example-wechat" },
+    groups: [{ name: "旧群", qr: { kind: "group", image_url: "https://example.com/old.png", expires_at: 1 } }],
+  };
+  await emit("config-changed");
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^客服/ })).toBeNull());
+  expect(screen.queryByRole("button", { name: /^交流群/ })).toBeNull();
+});
+
 test("推荐的工具放在最前面，不重复出现", async () => {
   await card("豆包");
   reopen(() => {

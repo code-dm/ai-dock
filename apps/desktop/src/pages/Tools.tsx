@@ -11,6 +11,7 @@ import {
 } from "../api";
 import { formatEta, formatSize } from "../format";
 import { useTasks, type Action, type Progress, type Quit, type TaskQueue, type TaskState } from "../tasks";
+import { ContactCodes } from "./Contact";
 import { Dialog, ErrorText, Icon, Logo, Menu, type MenuItem } from "../ui";
 
 const GROUPS: { category: Category; title: string }[] = [
@@ -66,8 +67,11 @@ export function ToolsPage(props: {
   return (
     <>
       <header className="page-head hero">
-        <h1>AI 工具</h1>
-        <p className="muted">选一个点“安装”，剩下的交给 AIDock。安装包都来自官方，并且会检查签名。</p>
+        <div className="hero-text">
+          <h1>AI 工具</h1>
+          <p className="muted">选一个点“安装”，剩下的交给 AIDock。安装包都来自官方，并且会检查签名。</p>
+        </div>
+        <ContactCodes />
       </header>
       {!tools && <p className="muted">正在检查已安装的工具…</p>}
       {SECTIONS.map(({ title, has }) => {

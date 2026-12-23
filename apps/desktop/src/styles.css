@@ -134,7 +134,11 @@ h1 {
 
 /* 模糊的彩光加细竖纹 */
 .hero {
-  padding: 34px 28px 30px;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  min-height: 130px;
+  padding: 18px 28px;
   border: 1px solid var(--line);
   border-radius: 20px;
   background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 13px),
@@ -150,6 +154,34 @@ h1 {
 
 .hero .muted {
   color: #cfcfcf;
+}
+
+.hero-text {
+  flex: 1;
+}
+
+/* 顶部的交流群和客服二维码 */
+.codes {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+}
+
+button.code {
+  padding: 4px 4px 2px;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+button.code:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.code .code-img {
+  margin-bottom: 4px;
 }
 
 .group {
@@ -691,14 +723,27 @@ dt {
 }
 
 /* 二维码要有白色边距，在深色背景上才能扫 */
-.qr img {
+.code-img {
   display: block;
   margin: 0 auto 6px;
-  padding: 8px;
+  padding: 6px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
   object-fit: contain;
+}
+
+.code-img.broken {
+  display: grid;
+  place-items: center;
+  background: var(--second);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.center {
+  text-align: center;
 }
 
 .check {
