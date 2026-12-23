@@ -1,0 +1,61 @@
+name: 线上安装测试
+
+# 发布后，在真机上打开官网、运行官网上的一行命令，确认用户真的能装上。
+# 会从正式的下载地址下载安装包：gh workflow run live-test.yml
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOMAIN: ${{ vars.SITE_DOMAIN }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: 官网能打开，下载地址有效
+        shell: bash
+        run: |
+          curl -fsSL "https://$DOMAIN/" > home.html
+          curl -fsSL "https://$DOMAIN/help/" > /dev/null
+          grep -q "https://get.$DOMAIN/install.sh" home.html
+          for url in $(grep -o 'href="https://dl[^"]*"' home.html | cut -d'"' -f2); do
+            echo "$url"
+            curl -fsSI "$url" | grep -i '^content-length'
+            curl -fsS "$url.sha256"
+          done
+      - name: 一行命令安装（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL "https://get.$DOMAIN/install.sh" | sh
+          want=$(curl -fsSL "https://dl.$DOMAIN/aidock/LATEST")
+          got=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/AIDock.app/Contents/Info.plist)
+          [ "$got" = "$want" ] || { echo "::error::装上的是 ${got}，应为 ${want}"; exit 1; }
+          sleep 10
+          pgrep -x AIDock || { echo "::error::AIDock 没有打开"; exit 1; }
+          env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/zsh -lc 'aidock --version && aidock list'
+          curl -fsSL "https://get.$DOMAIN/install.sh" | sh -s -- --uninstall
+          [ ! -e /Applications/AIDock.app ] || { echo "::error::没有卸载干净"; exit 1; }
+      - name: 一行命令安装（Windows PowerShell 5.1）
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          AIDOCK_EXIT_ON_ERROR: "1"
+        run: |
+          irm "https://get.$env:DOMAIN/install.ps1" | iex
+          $dir = Join-Path $env:LOCALAPPDATA 'AIDock'
+          $want = "aidock $((irm "https://dl.$env:DOMAIN/aidock/LATEST").Trim())"
+          $got = & "$dir\aidock-cli.exe" --version
+          if ($got -ne $want) { throw "装上的是 $got，应为 $want" }
+          Start-Sleep 10
+          if (-not (Get-Process AIDock -ErrorAction SilentlyContinue)) { throw 'AIDock 没有打开' }
+          & "$dir\aidock-cli.exe" list
+          & ([scriptblock]::Create((irm "https://get.$env:DOMAIN/install.ps1"))) -Uninstall
+          if (Test-Path "$dir\AIDock.exe") { throw '没有卸载干净' }

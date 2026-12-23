@@ -36,6 +36,7 @@
         <p>打开后，把 AIDock 拖进“应用程序”文件夹。</p>
         <a class="button" href="{{MAC_URL}}">下载 macOS 版</a>
         <p class="meta">版本 {{VERSION}}{{MAC_SIZE}}，macOS 11 或更高，Apple 芯片和 Intel 都能用</p>
+        <p class="meta">第一次打开会被系统拦下，<a href="/help/#blocked-mac">看看怎么放行</a></p>
       </div>
       <div class="way">
         <h2>用一行命令安装</h2>
@@ -44,7 +45,7 @@
           <code>curl -fsSL {{GET_URL}}/install.sh | sh</code>
           <button type="button" class="copy" hidden>复制</button>
         </div>
-        <p class="meta">装的是同一个 AIDock，装好后自动打开</p>
+        <p class="meta">装的是同一个 AIDock，一般不会被系统拦下，装好后自动打开</p>
       </div>
     </section>
 
@@ -54,6 +55,7 @@
         <p>双击打开，按提示点“下一步”。</p>
         <a class="button" href="{{WIN_URL}}">下载 Windows 版</a>
         <p class="meta">版本 {{VERSION}}{{WIN_SIZE}}，Windows 10 或 11</p>
+        <p class="meta">运行时可能被系统拦下，<a href="/help/#blocked-windows">看看怎么放行</a></p>
       </div>
       <div class="way">
         <h2>用一行命令安装</h2>
@@ -62,7 +64,7 @@
           <code>irm {{GET_URL}}/install.ps1 | iex</code>
           <button type="button" class="copy" hidden>复制</button>
         </div>
-        <p class="meta">装的是同一个 AIDock，装好后自动打开</p>
+        <p class="meta">装的是同一个 AIDock，一般不会被系统拦下，装好后自动打开</p>
       </div>
     </section>
     <p class="sr" role="status" id="copied"></p>

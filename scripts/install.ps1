@@ -41,7 +41,8 @@ function Invoke-AIDockInstaller {
     # PowerShell 5.1 的进度条会让 Invoke-WebRequest 慢很多
     $ProgressPreference = 'SilentlyContinue'
 
-    # 发布时由 CI 替换为我方代码签名证书的 Subject；未替换时拒绝安装（开发测试可设 AIDOCK_ALLOW_UNSIGNED=1）。
+    # 发布时由 CI 替换为我方代码签名证书的 Subject；没有证书时替换为 none，只核对 SHA-256。
+    # 未替换时拒绝安装（开发测试可设 AIDOCK_ALLOW_UNSIGNED=1）。
     $ExpectedSubject = '__AIDOCK_AUTHENTICODE_SUBJECT__'
     # 域名在发布时由 CI 填入（cargo xtask scripts）；没有填入时必须用 -Mirror 指定下载地址
     $DefaultMirror = 'https://dl.__AIDOCK_DOMAIN__/aidock'
@@ -149,6 +150,7 @@ function Invoke-AIDockInstaller {
             }
             Fail '此脚本未经发布流程处理（缺少签名信息），请从官网获取安装命令'
         }
+        if ($ExpectedSubject -eq 'none') { return }
         $sig = Get-AuthenticodeSignature -FilePath $File
         if ($sig.Status -ne 'Valid') {
             Fail "安装包签名无效（$($sig.Status)），可能已损坏或被篡改"

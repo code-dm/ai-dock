@@ -118,12 +118,15 @@ enum Command {
     Scripts {
         #[arg(long)]
         domain: String,
-        /// Apple Team ID；没有时 install.sh 拒绝安装
+        /// Apple Team ID；没有时 install.sh 拒绝安装（除非加 --unsigned）
         #[arg(long, default_value = "")]
         team_id: String,
-        /// Windows 证书 Subject 中能识别我方的部分；没有时 install.ps1 拒绝安装
+        /// Windows 证书 Subject 中能识别我方的部分；没有时 install.ps1 拒绝安装（除非加 --unsigned）
         #[arg(long, default_value = "")]
         subject: String,
+        /// 没有证书也允许发布：缺少签名信息的脚本只核对 SHA-256
+        #[arg(long)]
+        unsigned: bool,
         #[arg(long, default_value = "dist/scripts")]
         out: PathBuf,
     },
@@ -173,8 +176,15 @@ fn main() -> Result<()> {
             domain,
             team_id,
             subject,
+            unsigned,
             out,
-        } => release::scripts(&domain, &team_id, &subject, &out),
+        } => {
+            let or_none = |v: String| match v.is_empty() && unsigned {
+                true => release::UNSIGNED.to_string(),
+                false => v,
+            };
+            release::scripts(&domain, &or_none(team_id), &or_none(subject), &out)
+        }
     }
 }
 

@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "aidock-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aidock-core",
  "clap",
@@ -28,7 +28,7 @@ dependencies = [
 
 [[package]]
 name = "aidock-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aidock-types",
  "base64 0.23.1",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "aidock-desktop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aidock-core",
  "serde",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "aidock-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aidock-types",
  "anyhow",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "aidock-types"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -5662,7 +5662,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aidock-core",
  "aidock-types",

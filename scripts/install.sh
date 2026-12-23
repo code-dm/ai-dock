@@ -19,7 +19,8 @@
 
 set -eu
 
-# 发布时由 CI 替换为实际的 Apple Team ID；未替换时拒绝安装（开发测试可设 AIDOCK_ALLOW_UNSIGNED=1）。
+# 发布时由 CI 替换为实际的 Apple Team ID；没有证书时替换为 none，只核对 SHA-256 和应用是否完整。
+# 未替换时拒绝安装（开发测试可设 AIDOCK_ALLOW_UNSIGNED=1）。
 EXPECTED_TEAM_ID="__AIDOCK_TEAM_ID__"
 # 域名在发布时由 CI 填入（cargo xtask scripts）；没有填入时必须用 --mirror 指定下载地址。
 DEFAULT_MIRROR="https://dl.__AIDOCK_DOMAIN__/aidock"
@@ -123,6 +124,7 @@ verify_app_signature() {
             ;;
     esac
     codesign --verify --deep --strict "$app" >/dev/null 2>&1 || die "安装包签名无效，可能已损坏或被篡改"
+    [ "$EXPECTED_TEAM_ID" != "none" ] || return 0
     team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
     [ "$team" = "$EXPECTED_TEAM_ID" ] || die "安装包的开发者签名不符（${team}），已停止安装"
     if command -v spctl >/dev/null 2>&1; then

@@ -6,11 +6,11 @@
 |---|---|---|---|
 | `TAURI_UPDATER_PUBKEY` | Variable | 自动更新公钥，会写进应用 | 发布失败 |
 | `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD` | Secret | 自动更新私钥，用来给更新包签名 | 发布失败 |
-| `APPLE_CERTIFICATE` / `APPLE_CERTIFICATE_PASSWORD` / `APPLE_SIGNING_IDENTITY` | Secret | Developer ID 证书（p12 文件的 base64） | 构建未签名的包 |
+| `APPLE_CERTIFICATE` / `APPLE_CERTIFICATE_PASSWORD` / `APPLE_SIGNING_IDENTITY` | Secret | Developer ID 证书（p12 文件的 base64） | 用临时签名，见[没有证书时](#没有证书时) |
 | `APPLE_ID` / `APPLE_PASSWORD` | Secret | 公证用的 Apple ID 和 App 专用密码 | 不公证 |
-| `APPLE_TEAM_ID` | Variable | 公证需要；也会写进 `install.sh` 用于校验 | 脚本拒绝安装 |
+| `APPLE_TEAM_ID` | Variable | 公证需要；也会写进 `install.sh` 用于校验 | 脚本只核对 SHA-256 |
 | `WINDOWS_SIGN_COMMAND` | Variable | 云端 HSM 签名命令，`%1` 表示待签名的文件 | 构建未签名的包 |
-| `WINDOWS_CERT_SUBJECT` | Variable | 证书 Subject 中能唯一识别我方的部分，会写进 `install.ps1` | 脚本拒绝安装 |
+| `WINDOWS_CERT_SUBJECT` | Variable | 证书 Subject 中能唯一识别我方的部分，会写进 `install.ps1` | 脚本只核对 SHA-256 |
 | `SITE_DOMAIN` | Variable | 官网域名，例如 `example.com`，**必须是你自己的**。安装包在 `dl.` 子域名，安装脚本在 `get.` 子域名 | 发布失败 |
 | `SITE_ICP` | Variable | 官网底部显示的 ICP 备案号 | 不显示（内地网站必须显示） |
 | `API_BASE_URL` | Variable | 后台地址，例如 `https://api.example.com/api/v1`，会写进应用。必须是你自己的域名 | 不连后台：用内置客服信息，不统计，更新读 `latest.json`（不能灰度） |
@@ -28,6 +28,16 @@ cd apps/desktop && pnpm tauri signer generate -w ~/.tauri/aidock.key
 - **私钥一旦丢失，已安装的用户就再也收不到自动更新**，请离线备份。
 
 > 清单签名密钥（`cargo xtask keygen`）和这里的更新密钥是两套，互不相干。
+
+## 没有证书时
+
+目前没有 Apple 和 Windows 的代码签名证书，也可以正式发布，但有以下区别：
+
+- **从网页下载的安装包**：macOS 第一次打开会被拦下，要到“系统设置 → 隐私与安全性”里点“仍要打开”；Windows 会显示“Windows 已保护你的电脑”，要点“更多信息 → 仍要运行”。开启了“智能应用控制”的 Windows 11 可能完全不让运行。官网的“安装帮助”写了处理方法。
+- **一行命令安装**：下载的文件没有“来自网络”的标记，一般不会被拦。脚本只核对 SHA-256，不核对发布者。
+- **自动更新**：不受影响，更新包用自己的更新密钥签名。
+
+有了证书后，填好上表里的 Secret 和 Variable，并把官网 `help/index.html` 的“安装时被系统拦住”和首页下载按钮下面的提示改回去。
 
 ## 发一个版本
 
@@ -103,7 +113,7 @@ GitHub 的机器在境外，偶尔会连不上国内服务器。先重新运行�
 
 - `install.ps1` 必须以 `Content-Type: text/plain; charset=utf-8` 提供，否则 Windows PowerShell 5.1 会把中文显示成乱码。
 - `install.sh` 和 `install.ps1` 放在 `https://get.<域名>/` 根目录下。
-- 官网是运行产物 `site`，整体放在官网域名的根目录下，和 `latest.json` 一起最后上传。
+- 运行产物 `publish` 里有三个目录：`release/` 放到 `https://dl.<域名>/aidock/`，`scripts/` 放到 `https://get.<域名>/`，`site/` 放到官网域名的根目录。官网和 `latest.json` 一起最后上传。上传后运行 `gh workflow run live-test.yml`，在真机上用官网的命令装一遍。
 - `LATEST` 和 `latest.json` 要**最后**上传，并设置较短的缓存时间（例如 60 秒）。
 - `catalog.json`（工具清单）也要设置较短的缓存时间，否则紧急下线不能及时生效。
 - 带版本号的目录 `v<版本>/` 可以长期缓存。

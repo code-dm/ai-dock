@@ -20,6 +20,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 pub const SIDECAR_DIR: &str = "apps/desktop/src-tauri/binaries";
+/// 没有证书时写进安装脚本的值：脚本不核对发布者，只核对 SHA-256。
+pub const UNSIGNED: &str = "none";
 const UNIVERSAL_MAC: &str = "universal-apple-darwin";
 
 /// 发布物文件名（与 Tauri 默认产物名一致，便于在 CI 中直接拷贝）。
@@ -72,6 +74,8 @@ pub fn scripts(domain: &str, team_id: &str, subject: &str, out: &Path) -> Result
             println!(
                 "::warning::没有签名信息：{script} 将拒绝安装（除非设置 AIDOCK_ALLOW_UNSIGNED=1）"
             );
+        } else if value == UNSIGNED {
+            println!("::warning::没有证书：{script} 只核对 SHA-256，不核对发布者");
         }
     }
     print!("{sums}");
@@ -294,6 +298,10 @@ mod tests {
         // 没有签名信息时保留占位符，脚本会拒绝安装
         let ps = fill_script(&read("install.ps1"), "example.com", "", "");
         assert!(ps.contains("'__AIDOCK_AUTHENTICODE_SUBJECT__'"));
+        // 明确选择不签名发布
+        let sh = fill_script(&read("install.sh"), "example.com", UNSIGNED, UNSIGNED);
+        assert!(sh.contains(r#"EXPECTED_TEAM_ID="none""#));
+        assert!(sh.contains(r#""$EXPECTED_TEAM_ID" != "none""#));
     }
 
     #[test]

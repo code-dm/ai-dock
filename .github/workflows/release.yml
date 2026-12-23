@@ -77,7 +77,7 @@ jobs:
       - name: 构建、签名、公证
         working-directory: apps/desktop
         env:
-          # 未配置 Apple 证书时会构建未签名的包（只能用于内部测试）
+          # 未配置 Apple 证书时用临时签名，不公证：从网页下载的安装包第一次打开会被系统拦下
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -93,9 +93,11 @@ jobs:
           for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             [ -n "${!v}" ] || unset "$v"
           done
+          # 完全没有签名的应用，在 Apple 芯片上会被提示“已损坏”，所以至少要用临时签名（-）
           pnpm tauri build --target universal-apple-darwin \
             --config src-tauri/tauri.release.conf.json \
-            --config "$(jq -nc --arg k "$UPDATER_PUBKEY" --arg u "https://dl.$AIDOCK_DOMAIN/aidock/latest.json" '{plugins:{updater:{pubkey:$k,endpoints:[$u]}}}')"
+            --config "$(jq -nc --arg k "$UPDATER_PUBKEY" --arg u "https://dl.$AIDOCK_DOMAIN/aidock/latest.json" --arg id "${APPLE_SIGNING_IDENTITY:--}" \
+              '{plugins:{updater:{pubkey:$k,endpoints:[$u]}},bundle:{macOS:{signingIdentity:$id}}}')"
       - name: 检查产物并整理
         run: |
           b=target/universal-apple-darwin/release/bundle
@@ -108,8 +110,8 @@ jobs:
           lipo -archs "$app/Contents/MacOS/AIDock"
           lipo -archs "$app/Contents/MacOS/aidock-cli"
           [ "$("$app/Contents/MacOS/aidock-cli" --version)" = "aidock $VERSION" ] || { echo "::error::aidock-cli 版本不符"; exit 1; }
+          codesign --verify --deep --strict "$app"
           if [ -n "${{ vars.APPLE_TEAM_ID }}" ]; then
-            codesign --verify --deep --strict "$app"
             codesign -dv "$app" 2>&1 | grep -q "TeamIdentifier=${{ vars.APPLE_TEAM_ID }}"
           fi
           out="dist/v$VERSION"; mkdir -p "$out"
@@ -154,7 +156,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
-          # 云端 HSM 签名命令，%1 为待签名文件；未配置时构建未签名的包（只能用于内部测试）
+          # 云端 HSM 签名命令，%1 为待签名文件；未配置时构建未签名的包：从网页下载的安装包会被 SmartScreen 拦下
           WINDOWS_SIGN_COMMAND: ${{ vars.WINDOWS_SIGN_COMMAND }}
         run: |
           $extra = @{ plugins = @{ updater = @{ pubkey = $env:UPDATER_PUBKEY; endpoints = @("https://dl.$env:AIDOCK_DOMAIN/aidock/latest.json") } } }
@@ -214,7 +216,7 @@ jobs:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           AUTHENTICODE_SUBJECT: ${{ vars.WINDOWS_CERT_SUBJECT }}
         run: |
-          cargo xtask scripts --domain "$DOMAIN" --team-id "$APPLE_TEAM_ID" --subject "$AUTHENTICODE_SUBJECT"
+          cargo xtask scripts --domain "$DOMAIN" --team-id "$APPLE_TEAM_ID" --subject "$AUTHENTICODE_SUBJECT" --unsigned
           find dist -type f | sort
       - name: 生成官网
         env:
@@ -224,8 +226,12 @@ jobs:
           --release-dir dist/release --out dist/site
       - uses: actions/upload-artifact@v4
         with:
-          name: site
-          path: dist/site
+          # release/、scripts/、site/ 分别放到 dl.<域名>/aidock/、get.<域名>/、<域名>/
+          name: publish
+          path: |
+            dist/release
+            dist/scripts
+            dist/site
       - name: 创建 GitHub Release（草稿）
         env:
           GH_TOKEN: ${{ github.token }}
