@@ -191,8 +191,12 @@ const QUIT: &str = "$open = -not $env:AIDOCK_FORCE; $asked = @{}; \
             Find-App | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1 } }; \
     @{ open = $open; count = @(Find-App).Count }";
 
-async fn on_processes(entry: &Entry, script: &str, force: bool) -> Result<Value, WinAppError> {
-    let Some(dir) = entry.dir().filter(|d| d.parent().is_some()) else {
+async fn on_processes(
+    dir: Option<PathBuf>,
+    script: &str,
+    force: bool,
+) -> Result<Value, WinAppError> {
+    let Some(dir) = dir.filter(|d| d.parent().is_some()) else {
         return Ok(Value::Null);
     };
     let dir = dir.to_string_lossy();
@@ -206,9 +210,14 @@ async fn on_processes(entry: &Entry, script: &str, force: bool) -> Result<Value,
 
 /// 应用正在运行时返回错误：覆盖或卸载运行中的应用会卡住，或只完成一半。
 pub async fn ensure_not_running(entry: &Entry) -> Result<(), WinAppError> {
-    let v = on_processes(entry, "@{ count = @(Find-App).Count }", false).await?;
+    ensure_idle(entry.dir(), &entry.display_name).await
+}
+
+/// 同 [`ensure_not_running`]，直接给出安装目录和名称。
+pub async fn ensure_idle(dir: Option<PathBuf>, name: &str) -> Result<(), WinAppError> {
+    let v = on_processes(dir, "@{ count = @(Find-App).Count }", false).await?;
     if v["count"].as_u64().unwrap_or(0) > 0 {
-        return Err(WinAppError::Running(entry.display_name.clone()));
+        return Err(WinAppError::Running(name.into()));
     }
     Ok(())
 }
@@ -218,15 +227,20 @@ pub async fn quit(name: &str, force: bool) -> Result<(), WinAppError> {
     let Some(entry) = find(name) else {
         return Ok(());
     };
-    if ensure_not_running(&entry).await.is_ok() {
+    quit_dir(entry.dir(), &entry.display_name, force).await
+}
+
+/// 同 [`quit`]，直接给出安装目录和名称。
+pub async fn quit_dir(dir: Option<PathBuf>, name: &str, force: bool) -> Result<(), WinAppError> {
+    if ensure_idle(dir.clone(), name).await.is_ok() {
         return Ok(());
     }
-    let v = on_processes(&entry, QUIT, force).await?;
+    let v = on_processes(dir, QUIT, force).await?;
     if v["open"].as_bool() == Some(true) {
-        return Err(WinAppError::WontQuit(entry.display_name));
+        return Err(WinAppError::WontQuit(name.into()));
     }
     match v["count"].as_u64() {
-        Some(1..) => Err(WinAppError::Running(entry.display_name)),
+        Some(1..) => Err(WinAppError::Running(name.into())),
         _ => Ok(()),
     }
 }

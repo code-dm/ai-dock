@@ -1,7 +1,7 @@
 //! Windows MSIX 安装包：校验微软签名与包身份，按当前用户安装、检测、卸载。
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aidock_types::{Authenticode, MsixIdentity};
@@ -197,6 +197,19 @@ pub async fn installed_version(name: &str) -> Result<Option<String>, MsixError> 
     )
     .await?;
     Ok(v["version"].as_str().map(str::to_string))
+}
+
+/// 当前用户安装的应用所在的目录，用来找出它正在运行的程序。
+pub async fn install_dir(name: &str) -> Result<Option<PathBuf>, MsixError> {
+    let v = powershell::run(
+        "$p = Get-AppxPackage -Name $env:AIDOCK_APPX | Select-Object -First 1; \
+         @{ dir=[string]$p.InstallLocation }",
+        &[("AIDOCK_APPX", name)],
+        Duration::from_secs(60),
+    )
+    .await?;
+    let dir = v["dir"].as_str().filter(|d| !d.is_empty());
+    Ok(dir.map(PathBuf::from))
 }
 
 /// 按当前用户安装，不需要管理员权限。

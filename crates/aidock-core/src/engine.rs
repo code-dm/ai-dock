@@ -343,7 +343,10 @@ impl Engine {
             Some(ToolState::WinApp { display_name, .. }) => {
                 winapp::quit(display_name, force).await?
             }
-            // 用户自己装的应用，以及更新和卸载前不需要先退出的
+            Some(ToolState::Msix { name, .. }) => {
+                winapp::quit_dir(msix::install_dir(name).await?, &r.name, force).await?
+            }
+            // 用户自己装的应用和命令行工具
             _ => return Err(EngineError::CannotQuit(r.name.clone())),
         }
         Ok(())
@@ -651,6 +654,10 @@ impl Engine {
                 && self.is_current(r, v, &pkg)?
             {
                 return Ok(v.clone());
+            }
+            if have.is_some() {
+                // 运行时系统不让更新，先告诉用户，免得下载几百 MB 之后才失败
+                winapp::ensure_idle(msix::install_dir(&identity.name).await?, &r.name).await?;
             }
             let mut result = self.fetch(r, &pkg, file, on).await;
             if matches!(result, Err(EngineError::NoSpace { .. })) {
@@ -1146,7 +1153,11 @@ impl Engine {
                     path, bundle_id, ..
                 } => macapp::uninstall(path, bundle_id).await?,
                 ToolState::MacPkg { bundle_id, .. } => macapp::uninstall_pkg_app(bundle_id).await?,
-                ToolState::Msix { name, .. } => msix::uninstall(name).await?,
+                ToolState::Msix { name, .. } => {
+                    // 系统卸载时会直接关掉正在运行的应用，不问用户
+                    winapp::ensure_idle(msix::install_dir(name).await?, &r.name).await?;
+                    msix::uninstall(name).await?
+                }
                 ToolState::WinApp { display_name, .. } => {
                     let args = match self.platform_recipe(r).map(|(_, pr)| &pr.method) {
                         Some(Method::Exe { uninstall_args, .. }) => uninstall_args.as_slice(),
