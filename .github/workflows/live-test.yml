@@ -4,6 +4,12 @@ name: 线上安装测试
 # 会从正式的下载地址下载安装包：gh workflow run live-test.yml
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: macOS 机器；macos-latest 排不到时用 macos-15-intel
+        type: choice
+        options: [macos-latest, macos-15-intel]
+        default: macos-latest
 
 permissions:
   contents: read
@@ -16,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ['${{ inputs.macos }}', windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -45,6 +51,7 @@ jobs:
           [ ! -e /Applications/AIDock.app ] || { echo "::error::没有卸载干净"; exit 1; }
       - name: 一行命令安装（Windows PowerShell 5.1）
         if: runner.os == 'Windows'
+        # PowerShell 5.1 会把这里的中文读成乱码，所以提示用英文
         shell: powershell
         env:
           AIDOCK_EXIT_ON_ERROR: "1"
@@ -53,9 +60,9 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA 'AIDock'
           $want = "aidock $((irm "https://dl.$env:DOMAIN/aidock/LATEST").Trim())"
           $got = & "$dir\aidock-cli.exe" --version
-          if ($got -ne $want) { throw "装上的是 $got，应为 $want" }
+          if ($got -ne $want) { throw "installed $got, expected $want" }
           Start-Sleep 10
-          if (-not (Get-Process AIDock -ErrorAction SilentlyContinue)) { throw 'AIDock 没有打开' }
+          if (-not (Get-Process AIDock -ErrorAction SilentlyContinue)) { throw 'AIDock is not running' }
           & "$dir\aidock-cli.exe" list
           & ([scriptblock]::Create((irm "https://get.$env:DOMAIN/install.ps1"))) -Uninstall
-          if (Test-Path "$dir\AIDock.exe") { throw '没有卸载干净' }
+          if (Test-Path "$dir\AIDock.exe") { throw 'AIDock.exe is still there' }
