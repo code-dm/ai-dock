@@ -121,9 +121,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.scope == 'all' && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
+        # macos-latest 经常排不到机器，界面测试和芯片无关，用 Intel 的
+        os: ${{ fromJSON(inputs.scope == 'all' && '["macos-15-intel", "windows-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
