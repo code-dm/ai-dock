@@ -359,22 +359,17 @@ fn pids_of(ps: &str, app: &Path) -> Vec<String> {
 
 /// 请应用退出，效果和按 Command + Q 一样：应用可以先保存数据，或者询问用户。
 /// 用 NSRunningApplication 而不是 `tell application … to quit`，后者会弹出“自动化”授权窗口。
-/// 第二个参数是 `quit` 时请求退出；返回还在运行的个数，以及没能发出请求的进程号。
+/// 第二个参数是 `quit` 时请求退出；返回还在运行的个数。
 const APPS_JS: &str = "function run(argv) { ObjC.import('AppKit'); \
     var list = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]); \
-    var failed = []; \
-    for (var i = 0; argv[1] === 'quit' && i < list.count; i++) { \
-        var app = list.objectAtIndex(i); \
-        if (!app.terminate) failed.push(app.processIdentifier); \
-    } \
-    return [list.count].concat(failed).join(' '); }";
+    for (var i = 0; argv[1] === 'quit' && i < list.count; i++) list.objectAtIndex(i).terminate; \
+    return String(list.count); }";
 
-async fn apps(bundle_id: &str, mode: &str) -> Result<(usize, Vec<String>), MacAppError> {
+async fn apps(bundle_id: &str, mode: &str) -> Result<usize, MacAppError> {
     let args = ["-l", "JavaScript", "-e", APPS_JS, bundle_id, mode].map(OsStr::new);
     let out = run("/usr/bin/osascript", &args, Duration::from_secs(20)).await?;
-    let mut parts = out.split_whitespace().map(str::to_string);
-    let count = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-    Ok((count, parts.collect()))
+    // 看不懂结果时当作还在运行，免得误以为主程序已经退出而强行结束
+    Ok(out.trim().parse().unwrap_or(1))
 }
 
 async fn kill(signal: &str, pids: &[String]) {
@@ -402,16 +397,13 @@ pub async fn quit(app: &Path, bundle_id: &str, force: bool) -> Result<(), MacApp
         return Ok(());
     }
     if !force {
-        let (_, failed) = apps(bundle_id, "quit").await?;
-        if !failed.is_empty() {
-            kill("-TERM", &failed).await;
-        }
+        apps(bundle_id, "quit").await?;
         let mut left = 5;
         loop {
             if wait_gone(app, 2).await? {
                 return Ok(());
             }
-            if apps(bundle_id, "count").await?.0 == 0 {
+            if apps(bundle_id, "count").await? == 0 {
                 break;
             }
             left -= 1;

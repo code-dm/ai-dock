@@ -174,14 +174,18 @@ const FIND: &str = "$d = $env:AIDOCK_DIR + '\\'; \
     function Find-App { Get-Process | Where-Object { $_.Path -and \
     $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } }; ";
 
-/// 先像点右上角的叉那样关闭窗口。窗口还开着，多半是在询问用户（例如要不要保存），不强行结束；
+/// 先像点右上角的叉那样关闭窗口。一个程序可能有几个窗口，关掉一个后下一个才会成为主窗口，
+/// 所以要反复查找，每个窗口只请求一次。窗口还开着，多半是在询问用户（例如要不要保存），不强行结束；
 /// 窗口没了但程序还在，是收进了任务栏右下角，或者是后台程序，直接结束。
 /// 用户确认过强行退出时（`AIDOCK_FORCE`），不管窗口。
-const QUIT: &str = "$open = -not $env:AIDOCK_FORCE; \
-    @(Find-App) | Where-Object { $_.MainWindowHandle -ne 0 } | \
-    ForEach-Object { [void]$_.CloseMainWindow() }; \
-    for ($i = 0; $open -and $i -lt 10; $i++) { Start-Sleep 1; \
-        $open = [bool]@(Find-App | Where-Object { $_.MainWindowHandle -ne 0 }).Count }; \
+const QUIT: &str = "$open = -not $env:AIDOCK_FORCE; $asked = @{}; \
+    function Close-Windows { $n = 0; \
+        foreach ($p in @(Find-App | Where-Object { $_.MainWindowHandle -ne 0 })) { $n++; \
+            $h = [string]$p.MainWindowHandle; \
+            if (-not $asked[$h]) { $asked[$h] = $true; [void]$p.CloseMainWindow() } }; \
+        $n }; \
+    [void](Close-Windows); \
+    for ($i = 0; $open -and $i -lt 10; $i++) { Start-Sleep 1; $open = (Close-Windows) -gt 0 }; \
     if (-not $open) { Start-Sleep 2; \
         for ($i = 0; @(Find-App).Count -and $i -lt 10; $i++) { \
             Find-App | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1 } }; \

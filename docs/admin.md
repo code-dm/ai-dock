@@ -159,7 +159,9 @@ nano .env                                              # IMAGE_TAG 改为新的�
 docker compose up -d
 ```
 
-目录：`site/` 官网，`get/` 安装脚本，`dl/aidock/` 安装包和 `latest.json`，`catalog/` 签好名的工具清单。
+目录：`site/` 官网，`get/` 安装脚本，`dl/aidock/` 安装包、`latest.json` 和 `catalog.json`，`catalog/` 后台读取的 `catalog.json`。
+签好名的工具清单 `catalog.json` 要同时放到 `catalog/` 和 `dl/aidock/`，更新时两处一起换：用户的 AIDock 从
+`dl/aidock/` 下载，只换 `catalog/` 的话，后台显示正常，用户却收不到。
 修改 Caddyfile 后，把它复制进 Caddy 容器，先 `caddy validate` 再 `caddy reload`，不要直接用容器里的
 `/etc/caddy/Caddyfile`：磁盘上的文件如果被整个替换过，容器重启之前看到的一直是旧内容。
 

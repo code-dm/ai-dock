@@ -97,9 +97,11 @@ fn open_terminal(_home: &Path, name: &str, file: &Path) -> Result<(), LaunchErro
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let bin = file.parent().ok_or(LaunchError::NotFound)?;
     let old = std::env::var_os("PATH").unwrap_or_default();
-    let path =
-        std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&old)))
-            .map_err(io::Error::other)?;
+    // 检测时也找了常用目录。AIDock 启动之后才装的 Node.js 不在它的 PATH 里，这里也要补上
+    let dirs = std::iter::once(bin.to_path_buf())
+        .chain(std::env::split_paths(&old))
+        .chain(crate::command::usual_dirs());
+    let path = std::env::join_paths(dirs).map_err(io::Error::other)?;
     // 用 start 打开新窗口：直接创建进程会把 AIDock 的输入输出传过去，工具收不到键盘输入。
     // /k：工具退出后保留窗口，用户能看到提示信息
     let mut cmd = Command::new("cmd.exe");

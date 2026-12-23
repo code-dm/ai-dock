@@ -1,4 +1,4 @@
-# 和别的网站共用一台服务器：80 / 443 端口归那个网站的 Caddy，由它签发证书并转发到这里的 web。
+# 和别的网站共用一台服务器：80 / 443 端口归那个网站的 Caddy，由它签发证书并转发到这里的 aidock-web。
 # 部署步骤见 docs/admin.md 的“与其他网站共用服务器”。
 name: aidock
 
@@ -28,17 +28,21 @@ services:
     environment:
       DATABASE_URL: postgres://aidock:${POSTGRES_PASSWORD}@postgres:5432/aidock
       AIDOCK_PUBLIC_URL: https://api.${DOMAIN:?请在 .env 里填写 DOMAIN}
-      # 与下面的内部网段一致：只采信 web 传来的用户 IP
+      # 与下面的内部网段一致：只采信 aidock-web 传来的用户 IP
       AIDOCK_TRUSTED_PROXIES: 172.30.53.0/24
     volumes:
       - ./catalog:/catalog:ro
+    networks:
+      default:
+        aliases: [aidock-server]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
 
-  # 只有它接入 Caddy 所在的网络，不对外开放端口
-  web:
+  # 只有它接入 Caddy 所在的网络，不对外开放端口。
+  # 服务名会自动成为那个网络里的主机名，不能用 web 这类通用的名字，否则会和别的网站的服务重名
+  aidock-web:
     image: aidock-web:${IMAGE_TAG}
     pull_policy: never
     restart: unless-stopped
@@ -55,7 +59,6 @@ services:
     networks:
       default:
       proxy:
-        aliases: [aidock-web]
     mem_limit: 128m
 
 networks:

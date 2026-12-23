@@ -89,6 +89,8 @@ pub enum EngineError {
     Launch(#[from] LaunchError),
     #[error("{0} 不是通过 AIDock 安装的，无法自动卸载")]
     NotManaged(String),
+    #[error("AIDock 不能代为退出 {0}，请自己退出它")]
+    CannotQuit(String),
     #[error("{0}")]
     Runtime(#[from] RuntimeError),
     #[error("{0}")]
@@ -341,8 +343,8 @@ impl Engine {
             Some(ToolState::WinApp { display_name, .. }) => {
                 winapp::quit(display_name, force).await?
             }
-            // 用户自己装的应用，AIDock 不更新也不卸载
-            _ => {}
+            // 用户自己装的应用，以及更新和卸载前不需要先退出的
+            _ => return Err(EngineError::CannotQuit(r.name.clone())),
         }
         Ok(())
     }
@@ -583,6 +585,7 @@ impl Engine {
     /// 下载 MSIX，校验签名与包身份后按当前用户安装，返回版本号。
     ///
     /// 先用厂商 CDN（`cdn`）；没有、连不上或下载失败时，改从微软商店下载。
+    /// 上次是从商店装的，更新时就先问商店：两边的标识不能比较，换来源会白白重新下载一遍。
     async fn install_msix(
         &self,
         r: &Recipe,
@@ -609,44 +612,66 @@ impl Engine {
             let p = msstore::latest(&self.dl, product_id, &identity.name, arch).await?;
             Ok(Remote {
                 // 下载地址每次都变，用文件哈希判断有没有更新
-                etag: Some(format!("sha256:{}", p.sha256)),
+                etag: Some(format!("{STORE_TAG}{}", p.sha256)),
                 sha256: Some(p.sha256),
                 version: Some(p.version),
                 url: p.url,
             })
         };
 
-        // CDN 能用时不和微软商店比较版本：CDN 上的包常常落后于商店，会每次都判断为“有新版”
-        let from_cdn = match cdn {
-            Some(url) => {
-                self.cdn_package(pr, crate::env::expand_url(url, arch))
-                    .await
-            }
-            None => None,
-        };
-        let (mut pkg, mut file, can_switch) = match from_cdn {
-            Some(p) => (p, &cdn_file, true),
-            None => (store().await?, &store_file, false),
-        };
         let have = msix::installed_version(&identity.name).await?;
-        if let Some(v) = &have
-            && self.is_current(r, v, &pkg)?
-        {
-            return Ok(v.clone());
-        }
-
-        if let Err(e) = self.fetch(r, &pkg, file, on).await {
-            let lost = matches!(e, EngineError::Download(DownloadError::AllFailed(_)));
-            if !can_switch || !lost {
-                return Err(e);
-            }
-            // 商店也查不到时，提示最初的错误
-            let Ok(p) = store().await else {
-                return Err(e);
+        let from_store = have.is_some()
+            && State::load(&self.home)?
+                .tools
+                .get(&r.id)
+                .and_then(|t| t.etag())
+                .is_some_and(|t| t.starts_with(STORE_TAG));
+        // CDN 能用时不和微软商店比较版本：CDN 上的包常常落后于商店，会每次都判断为“有新版”
+        let mut got = None;
+        let mut first_error = None;
+        for use_store in [from_store, !from_store] {
+            let (pkg, file, other) = if use_store {
+                match store().await {
+                    Ok(p) => (p, &store_file, &cdn_file),
+                    // 两个来源都不行时，提示最初的错误
+                    Err(e) => {
+                        first_error.get_or_insert(e);
+                        continue;
+                    }
+                }
+            } else {
+                let Some(url) = cdn else { continue };
+                let url = crate::env::expand_url(url, arch);
+                match self.cdn_package(pr, url).await {
+                    Some(p) => (p, &cdn_file, &store_file),
+                    None => continue,
+                }
             };
-            (pkg, file) = (p, &store_file);
-            self.fetch(r, &pkg, file, on).await?;
+            if let Some(v) = &have
+                && self.is_current(r, v, &pkg)?
+            {
+                return Ok(v.clone());
+            }
+            let mut result = self.fetch(r, &pkg, file, on).await;
+            if matches!(result, Err(EngineError::NoSpace { .. })) {
+                // 另一个来源没下完的文件可能占着很多空间
+                discard(other);
+                result = self.fetch(r, &pkg, file, on).await;
+            }
+            match result {
+                Ok(()) => {
+                    got = Some((pkg, file));
+                    break;
+                }
+                Err(e @ EngineError::Download(DownloadError::AllFailed(_))) => {
+                    first_error.get_or_insert(e);
+                }
+                Err(e) => return Err(e),
+            }
         }
+        let Some((pkg, file)) = got else {
+            return Err(first_error.unwrap_or_else(|| EngineError::Unsupported(r.name.clone())));
+        };
 
         on(Event::Step { step: Step::Verify });
         let checked = async {
@@ -1185,6 +1210,9 @@ fn covers(have: &str, latest: &str) -> bool {
     let latest: Vec<&str> = latest.trim().split('.').take(n).collect();
     msix::at_least(have, &latest.join("."))
 }
+
+/// 从微软商店装的，标识以此开头，后面是文件哈希。
+const STORE_TAG: &str = "sha256:";
 
 /// 与安装包放在一起，记录它对应的 ETag。
 fn etag_file(file: &Path) -> PathBuf {
