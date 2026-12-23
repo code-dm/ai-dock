@@ -52,7 +52,10 @@ cd apps/desktop && pnpm tauri signer generate -w ~/.tauri/aidock.key
    - 生成 `LATEST`、`latest.json` 和 `.sha256`；
    - 把发布用的安装脚本里的 Team ID 和证书 Subject 填上；
    - 创建 GitHub Release 草稿。
-4. 检查草稿内容无误后，上传到 CDN 并发布。目录结构见 `crates/xtask/src/release.rs` 开头的注释。
+4. 先上传新版本的 `release/v<版本>/`，并把 `latest.json` 传成 `aidock/preview/releases/latest`。这时用户还看不到新版本。
+5. 用线上的旧版本测试自动更新：`gh workflow run update-test.yml -f from=<旧版本>`。**自动更新坏了，已安装的用户就只能自己重新安装**，所以每次都要测。
+6. 通过后上传安装脚本、`LATEST`、`latest.json` 和官网，再运行 `gh workflow run live-test.yml`。
+7. 在后台“版本发布”里登记新版本（粘贴 `latest.json` 的内容）并发布，已安装的用户才会收到更新提示。
 
 ## 发布工具清单
 

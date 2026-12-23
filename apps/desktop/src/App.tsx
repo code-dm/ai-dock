@@ -1,16 +1,13 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  checkUpdate,
   getEnvironment,
-  installUpdate,
   listTools,
   quit,
   toError,
   type EnvironmentInfo,
   type ErrorInfo,
   type Tool,
-  type UpdateInfo,
 } from "./api";
 import { DoctorPage } from "./pages/Doctor";
 import { HelpPage } from "./pages/Help";
@@ -18,7 +15,8 @@ import { SettingsPage } from "./pages/Settings";
 import { ToolsPage } from "./pages/Tools";
 import { StatsPrompt } from "./privacy";
 import { TaskQueue, useBusy } from "./tasks";
-import { Dialog, ErrorText, Icon, type IconName } from "./ui";
+import { Dialog, Icon, type IconName } from "./ui";
+import { UpdateBanner, useUpdater } from "./update";
 
 const PAGES = [
   { id: "tools", title: "工具" },
@@ -49,6 +47,7 @@ export default function App() {
   // 队列放在最外层：切换页面不影响正在进行的安装
   const [queue] = useState(() => new TaskQueue(reload));
   const busy = useBusy(queue);
+  const updater = useUpdater();
 
   useEffect(() => {
     getEnvironment().then(setEnv, () => {});
@@ -98,7 +97,7 @@ export default function App() {
         ))}
       </nav>
       <main key={page}>
-        <UpdateBanner busy={busy} />
+        <UpdateBanner updater={updater} busy={busy} />
         {page === "tools" && (
           <ToolsPage
             tools={tools}
@@ -110,52 +109,11 @@ export default function App() {
         )}
         {page === "doctor" && <DoctorPage />}
         {page === "help" && <HelpPage />}
-        {page === "settings" && <SettingsPage env={env} busy={busy} />}
+        {page === "settings" && <SettingsPage env={env} busy={busy} updater={updater} />}
       </main>
       <StatsPrompt />
       <CloseGuard />
     </div>
-  );
-}
-
-/** 有新版本时显示；开发版不启用自动更新，什么也不显示。 */
-function UpdateBanner({ busy }: { busy: boolean }) {
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  const [installing, setInstalling] = useState(false);
-  const [error, setError] = useState<ErrorInfo | null>(null);
-
-  useEffect(() => {
-    // 检查失败不打扰用户（比如离线），下次启动再查
-    checkUpdate().then(setUpdate, () => {});
-  }, []);
-
-  if (!update) return null;
-
-  const onInstall = () => {
-    setInstalling(true);
-    setError(null);
-    installUpdate().catch((e) => {
-      setInstalling(false);
-      setError(toError(e));
-    });
-  };
-
-  return (
-    <section className={update.mandatory ? "panel banner urgent" : "panel banner"}>
-      <div>
-        <strong>
-          {update.mandatory
-            ? `请尽快更新 AIDock 到 ${update.version}`
-            : `AIDock 有新版本 ${update.version}`}
-        </strong>
-        {update.mandatory && <p>当前版本有严重问题，继续使用可能装不好工具。</p>}
-        {update.notes && <p className="muted">{update.notes}</p>}
-        {error && <ErrorText error={error} />}
-      </div>
-      <button onClick={onInstall} disabled={installing || busy}>
-        {installing ? "正在更新…" : "更新并重启"}
-      </button>
-    </section>
   );
 }
 

@@ -1,5 +1,7 @@
 mod tools;
 
+use std::time::Duration;
+
 use aidock_core::env::Environment;
 use aidock_core::paths;
 use serde::Serialize;
@@ -66,6 +68,8 @@ struct UpdateInfo {
     mandatory: bool,
 }
 
+const NOT_ENABLED: &str = "这个版本没有启用自动更新，请到官网下载新版本";
+
 /// 只有发布版的配置（tauri.release.conf.json）里才启用自动更新。
 fn updater_enabled(app: &AppHandle) -> bool {
     app.config().plugins.0.contains_key("updater")
@@ -77,7 +81,8 @@ async fn find_update(
     app: &AppHandle,
 ) -> Result<Option<tauri_plugin_updater::Update>, Box<dyn std::error::Error + Send + Sync>> {
     use tauri_plugin_updater::UpdaterExt;
-    let mut builder = app.updater_builder();
+    // 只限制查询，不限制下载：插件下载更新包时不使用这个时间
+    let mut builder = app.updater_builder().timeout(Duration::from_secs(20));
     if let Some(url) = app.state::<Tools>().remote().and_then(|r| r.update_url()) {
         builder = builder.endpoints(vec![url.parse()?])?;
     }
@@ -87,9 +92,11 @@ async fn find_update(
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
     if !updater_enabled(&app) {
-        return Ok(None);
+        return Err(NOT_ENABLED.into());
     }
-    let update = find_update(&app).await.map_err(|e| e.to_string())?;
+    let update = find_update(&app)
+        .await
+        .map_err(|e| format!("没能检查更新，请检查网络后重试（{e}）"))?;
     Ok(update.map(|u| UpdateInfo {
         mandatory: u.raw_json["mandatory"] == true,
         version: u.version,
@@ -101,7 +108,7 @@ async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
     if !updater_enabled(&app) {
-        return Err("当前版本未启用自动更新".into());
+        return Err(NOT_ENABLED.into());
     }
     // 更新完会重启 AIDock，不能打断正在进行的安装
     if app.state::<Tools>().busy() {

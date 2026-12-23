@@ -13,8 +13,10 @@ import {
 import { formatSize } from "../format";
 import { PrivacyPanel } from "../privacy";
 import { ErrorText } from "../ui";
+import { UpdateCheck, type Updater } from "../update";
 
-export function SettingsPage({ env, busy }: { env: EnvironmentInfo | null; busy: boolean }) {
+export function SettingsPage(props: { env: EnvironmentInfo | null; busy: boolean; updater: Updater }) {
+  const { env, busy, updater } = props;
   return (
     <>
       <header className="page-head">
@@ -23,7 +25,7 @@ export function SettingsPage({ env, busy }: { env: EnvironmentInfo | null; busy:
       <StoragePanel busy={busy} />
       <CliPanel />
       <PrivacyPanel />
-      <section className="panel">
+      <section className="panel" aria-label="关于 AIDock">
         <h2>关于 AIDock</h2>
         <p>AIDock 协助你安装 AI 工具。各工具由其开发公司提供，使用时请遵守它们的条款。</p>
         {env && (
@@ -31,6 +33,7 @@ export function SettingsPage({ env, busy }: { env: EnvironmentInfo | null; busy:
             版本 {env.appVersion}，{env.osName} {env.osVersion}（{env.arch ?? "未知架构"}）
           </p>
         )}
+        <UpdateCheck updater={updater} busy={busy} />
       </section>
     </>
   );

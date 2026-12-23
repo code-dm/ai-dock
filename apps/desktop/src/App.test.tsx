@@ -1,7 +1,7 @@
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import App from "./App";
 import { formatEta, formatSize } from "./format";
 import { setup, TOOLS, type Mock } from "./mock";
@@ -255,6 +255,40 @@ test("推荐的工具放在最前面，不重复出现", async () => {
   within(top).getByRole("article", { name: "豆包" });
   expect(screen.getAllByRole("article", { name: "豆包" })).toHaveLength(1);
   TOOLS.find((t) => t.id === "doubao")!.featured = false;
+});
+
+test("设置页可以手动检查更新，切换页面后仍显示正在更新", async () => {
+  await card("豆包");
+  expect(count("check_update")).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  const about = await screen.findByRole("region", { name: "关于 AIDock" });
+  click(about, "检查更新");
+  await within(about).findByText("已经是最新版本");
+  // 切换页面不会重复检查
+  expect(count("check_update")).toBe(2);
+
+  mock.update = { version: "9.0.0", notes: "修复问题", mandatory: false };
+  click(about, "检查更新");
+  await within(about).findByText("有新版本 9.0.0");
+  const banner = screen.getByRole("region", { name: "有新版本" });
+  within(banner).getByText("修复问题");
+  click(banner, "更新并重启");
+  fireEvent.click(screen.getByRole("button", { name: "工具" }));
+  const again = screen.getByRole("region", { name: "有新版本" });
+  expect(within(again).getByRole<HTMLButtonElement>("button", { name: "正在更新…" }).disabled).toBe(true);
+  expect(count("install_update")).toBe(1);
+});
+
+test("一直开着时每隔几小时再检查一次更新", async () => {
+  await card("豆包");
+  mock.update = { version: "9.0.0", notes: null, mandatory: false };
+  fireEvent.focus(window);
+  expect(count("check_update")).toBe(1);
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 7 * 3600 * 1000);
+  fireEvent.focus(window);
+  await screen.findByText("AIDock 有新版本 9.0.0");
+  now.mockRestore();
+  expect(count("check_update")).toBe(2);
 });
 
 test("有严重问题的旧版本会提醒尽快更新", async () => {

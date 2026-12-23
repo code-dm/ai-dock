@@ -143,7 +143,7 @@ export const getEnvironment = () => invoke<EnvironmentInfo>("environment");
 export const getCliStatus = () => invoke<CliStatus>("cli_status");
 /** 返回 aidock 入口文件路径 */
 export const installCli = () => invoke<string>("install_cli");
-/** 未启用自动更新（开发版）或已是最新时返回 null */
+/** 已是最新时返回 null；开发版没有启用自动更新，会报错 */
 export const checkUpdate = () => invoke<UpdateInfo | null>("check_update");
 /** 成功后应用会自动重启 */
 export const installUpdate = () => invoke<void>("install_update");

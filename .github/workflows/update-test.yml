@@ -1,0 +1,108 @@
+name: 自动更新测试
+
+# 新版本发布前，用线上真正的旧版本测试自动更新：用官网的命令装旧版本，在窗口里点“更新并重启”，
+# 确认换成了新版本并且重新打开。已经装了旧版本的用户不受影响。
+#
+# 先把新版本的 release/v<版本>/ 传到 https://dl.<域名>/aidock/，再把它的 latest.json 传成
+# https://dl.<域名>/aidock/preview/releases/latest（LATEST 和 latest.json 先不要动），然后运行：
+#   gh workflow run update-test.yml -f from=1.0.0
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 旧版本号，例如 1.0.0
+        required: true
+      macos:
+        description: macOS 机器；macos-latest 排不到时用 macos-15-intel
+        type: choice
+        options: [macos-latest, macos-15-intel]
+        default: macos-latest
+
+permissions:
+  contents: read
+
+env:
+  DOMAIN: ${{ vars.SITE_DOMAIN }}
+  FROM: ${{ inputs.from }}
+  # 只在这台机器上，让 AIDock 到预览地址检查更新
+  AIDOCK_API_URL: https://dl.${{ vars.SITE_DOMAIN }}/aidock/preview
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['${{ inputs.macos }}', windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: 预览的新版本号
+        shell: bash
+        run: |
+          to=$(curl -fsSL "$AIDOCK_API_URL/releases/latest" | jq -r .version)
+          echo "$FROM → $to"
+          [ "$to" != "$FROM" ]
+          echo "TO=$to" >> "$GITHUB_ENV"
+          # 已经回答过“是否同意统计”，免得第一次启动的询问挡住窗口
+          mkdir -p ~/.aidock shots
+          echo '{"stats":false}' > ~/.aidock/settings.json
+      - name: 从旧版本更新（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          swiftc -O scripts/ci/ui.swift -o ui
+          trap 'screencapture -x shots/end.png || true' EXIT
+          app=/Applications/AIDock.app
+          version() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist"; }
+          curl -fsSL "https://get.$DOMAIN/install.sh" | sh -s -- --version "$FROM" --no-launch
+          [ "$(version)" = "$FROM" ]
+          open --env "AIDOCK_API_URL=$AIDOCK_API_URL" "$app"
+          ./ui see "AIDock 有新版本 $TO" 60
+          screencapture -x shots/before.png || true
+          old=$(pgrep -x AIDock)
+          ./ui click 更新并重启
+          for _ in $(seq 120); do
+            new=$(pgrep -x AIDock || true)
+            [ "$(version 2>/dev/null)" = "$TO" ] && [ -n "$new" ] && [ "$new" != "$old" ] && break
+            sleep 1
+          done
+          echo "现在是 $(version)，进程 $old → $new"
+          [ "$(version)" = "$TO" ] && [ -n "$new" ] && [ "$new" != "$old" ] || { echo "::error::没有更新到 $TO 并重新打开"; exit 1; }
+          codesign --verify --deep --strict "$app"
+          [ "$(env -i HOME="$HOME" PATH=/usr/bin:/bin /bin/zsh -lc 'aidock --version')" = "aidock $TO" ]
+          # 新版本里手动检查一次
+          ./ui click 设置 60
+          ./ui click 检查更新
+          ./ui see 已经是最新版本
+      - name: 从旧版本更新（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          function Ui { ./scripts/ci/ui.ps1 @args; if ($LASTEXITCODE) { throw "界面操作失败：$args" } }
+          $dir = Join-Path $env:LOCALAPPDATA 'AIDock'
+          $env:AIDOCK_EXIT_ON_ERROR = '1'
+          & ([scriptblock]::Create((irm "https://get.$env:DOMAIN/install.ps1"))) -Version $env:FROM
+          if ((& "$dir\aidock-cli.exe" --version) -ne "aidock $env:FROM") { throw '没有装上旧版本' }
+          Ui see "AIDock 有新版本 $env:TO" 60
+          $old = (Get-Process AIDock).Id
+          Ui click 更新并重启
+          $ok = $false
+          for ($i = 0; $i -lt 120 -and -not $ok; $i++) {
+            Start-Sleep 1
+            $new = (Get-Process AIDock -ErrorAction Ignore).Id
+            $v = try { & "$dir\aidock-cli.exe" --version } catch { '' } # 正在覆盖文件
+            $ok = $new -and $new -ne $old -and $v -eq "aidock $env:TO"
+          }
+          "现在是 $v，进程 $old → $new"
+          if (-not $ok) { throw "没有更新到 $env:TO 并重新打开" }
+          if ((& "$HOME\.aidock\bin\aidock.cmd" --version) -ne "aidock $env:TO") { throw 'aidock 命令不对' }
+          Ui click 设置 60
+          Ui click 检查更新
+          Ui see 已经是最新版本
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 截图-${{ runner.os }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7

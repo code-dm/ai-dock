@@ -133,6 +133,8 @@ export function setup(tick = 120): Mock {
           return "aidock";
         case "check_update":
           return mock.update;
+        case "install_update":
+          return new Promise(() => {}); // 真实应用会重启，不会返回
         case "contact":
           return mock.contact;
         case "privacy":
