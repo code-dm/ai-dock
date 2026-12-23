@@ -169,9 +169,10 @@ pub async fn wait_installed(name: &str) -> Result<Entry, WinAppError> {
     found.ok_or_else(|| WinAppError::NotDetected(name.into()))
 }
 
-/// 找出安装目录里正在运行的程序。
-const FIND: &str = "$d = $env:AIDOCK_DIR + '\\'; \
-    function Find-App { Get-Process | Where-Object { $_.Path -and \
+/// 找出安装目录里正在运行的程序。只看当前登录会话里的：应用自带的系统服务（例如 ChatGPT 的
+/// `CodexSandboxService`）开机就在运行，不代表用户开着这个应用，卸载时由系统停止它。
+const FIND: &str = "$d = $env:AIDOCK_DIR + '\\'; $s = (Get-Process -Id $PID).SessionId; \
+    function Find-App { Get-Process | Where-Object { $_.SessionId -eq $s -and $_.Path -and \
     $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } }; ";
 
 /// 先像点右上角的叉那样关闭窗口。一个程序可能有几个窗口，关掉一个后下一个才会成为主窗口，
