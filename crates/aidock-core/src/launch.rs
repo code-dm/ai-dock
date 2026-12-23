@@ -212,18 +212,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn run_script_survives_odd_paths() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let dir = d.path().join("it's $HOME dir");
-        std::fs::create_dir(&dir).unwrap();
         // 主程序和 npm 装的一样，靠 PATH 找到同一个目录里的程序
         for (name, body) in [
             ("tool", "helper-of-launch"),
             ("helper-of-launch", "echo fine"),
         ] {
-            let f = dir.join(name);
-            std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::command::tests::script(&dir, name, body);
         }
         let out = Command::new("/bin/sh")
             .arg("-c")

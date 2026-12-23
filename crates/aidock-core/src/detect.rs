@@ -138,13 +138,8 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn detects_command_in_bin_dir() {
-        use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
-        let bin = home.path().join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let script = bin.join("fake");
-        std::fs::write(&script, "#!/bin/sh\necho 'fake 1.2.3'\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::command::tests::script(&home.path().join("bin"), "fake", "echo 'fake 1.2.3'");
         let d = Detect {
             command: Some("fake --version".into()),
             ..Default::default()

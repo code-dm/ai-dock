@@ -207,14 +207,21 @@ fn parse_shell_path(text: &str) -> Vec<PathBuf> {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn script(dir: &Path, name: &str, body: &str) {
+    /// 写一个可以马上运行的脚本。由 `cp` 写出：如果在本进程里写，别的测试恰好同时启动程序时，
+    /// 子进程会短暂地继承正在写的文件，Linux 就会以“文件正忙”拒绝运行。
+    pub(crate) fn script(dir: &Path, name: &str, body: &str) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(dir).unwrap();
         let file = dir.join(name);
-        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let src = dir.join(format!("{name}.src"));
+        std::fs::write(&src, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let cp = std::process::Command::new("cp")
+            .args([&src, &file])
+            .status();
+        assert!(cp.unwrap().success());
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
